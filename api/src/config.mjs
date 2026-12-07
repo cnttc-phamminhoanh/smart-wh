@@ -35,20 +35,8 @@ export const config = {
       ...(env.DB_INSTANCE ? { instanceName: env.DB_INSTANCE } : {}),
     },
   },
-  sqlFiles: {
-    poList: env.PO_LIST_SQL_FILE || 'sql/po-list.sql',
-    goodsType: env.GOODS_TYPE_SQL_FILE || 'sql/goods-type.sql',
-  },
 };
 
-/**
- * Tên biến môi trường tương ứng từng file SQL — dùng để báo lỗi cho đúng chỗ
- * khi file không có trên máy chủ (file SQL không nằm trong git).
- */
-export const sqlFileEnv = {
-  poList: 'PO_LIST_SQL_FILE',
-  goodsType: 'GOODS_TYPE_SQL_FILE',
-};
 
 /** Có cấu hình SQL Server hay chưa. Chưa có thì chạy bằng dữ liệu demo. */
 export const useDatabase = Boolean(config.db.server);

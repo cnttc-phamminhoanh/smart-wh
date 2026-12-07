@@ -1,6 +1,5 @@
 name: Deploy smart-wh
 
-# Chạy khi push lên nhánh master, hoặc bấm tay trong tab Actions.
 on:
   push:
     branches: [master]
@@ -9,88 +8,71 @@ on:
 permissions:
   contents: read
 
-# Hai lần deploy không chạy chồng lên nhau.
 concurrency:
   group: deploy-smart-wh
   cancel-in-progress: false
 
 jobs:
   deploy:
-    # Runner tự cài trên server, gắn nhãn "smart-wh" (xem deploy/DEPLOY.md bước 4).
     runs-on: [self-hosted, linux, smart-wh]
     timeout-minutes: 25
 
     steps:
-      - name: Lấy code mới nhất
+      - name: Pull newest code
         uses: actions/checkout@v4
         with:
-          # Không xoá file lạ trong thư mục làm việc (tránh xoá nhầm file cấu hình đặt tay).
           clean: false
 
-      - name: Kiểm tra môi trường trên server
+      - name: Install package API và UI
         run: |
           set -euo pipefail
-          echo "Node: $(node -v)"
-          node -e 'const v=process.versions.node.split(".").map(Number); if (v[0] < 20) { console.error("Cần Node >= 20 (khuyến nghị 22 LTS), đang có " + process.version); process.exit(1); }'
-          for f in /srv/smart-wh/conf/api.env /srv/smart-wh/conf/sql/po-list.sql /srv/smart-wh/conf/sql/goods-type.sql; do
-            if [ ! -f "$f" ]; then
-              echo "::error::Thiếu file bí mật: $f — xem deploy/DEPLOY.md bước 3."
-              exit 1
-            fi
-          done
-          command -v pm2 >/dev/null || { echo "::error::Chưa cài pm2 toàn cục (npm i -g pm2)."; exit 1; }
+          npm ci --prefix api
+          npm ci --prefix ui
 
-      - name: Cài thư viện API
-        run: npm ci --omit=dev --prefix api
+      - name: Check lint
+        run: |
+          set -euo pipefail
+          npm run lint --prefix api
+          npm run lint --prefix ui
 
       - name: Build UI
         run: |
           set -euo pipefail
-          npm ci --prefix ui
           npm run build --prefix ui
           test -f ui/dist/index.html
 
-      - name: Trỏ thư mục chạy /srv/smart-wh/app vào bản vừa build
+      - name: Sync build sang /home/it/smart-wh
         run: |
           set -euo pipefail
-          mkdir -p /srv/smart-wh/logs
-          if [ -e /srv/smart-wh/app ] && [ ! -L /srv/smart-wh/app ]; then
-            echo "::error::/srv/smart-wh/app đang là thư mục thật, không phải symlink. Đổi tên/xoá nó rồi chạy lại."
-            exit 1
-          fi
-          ln -sfn "$GITHUB_WORKSPACE" /srv/smart-wh/app
-          ls -l /srv/smart-wh/app
+          command -v rsync >/dev/null || { echo "::error::Thiếu rsync: sudo apt install -y rsync"; exit 1; }
+          # Chép bản vừa build từ thư mục runner sang thư mục chạy cố định.
+          # Giữ lại: .git, .env (mật khẩu) và dữ liệu người dùng sinh ra lúc chạy.
+          rsync -a --delete \
+            --exclude '.git' \
+            --exclude '.env' \
+            --exclude 'api/data/user-settings.json' \
+            --exclude 'api/data/data-mode.json' \
+            "$GITHUB_WORKSPACE/" /home/it/smart-wh/
+          ls -la /home/it/smart-wh | head -n 10
 
-      - name: Khởi động lại API bằng pm2
+      - name: Restart API
         run: |
           set -euo pipefail
-          pm2 startOrReload /srv/smart-wh/app/deploy/ecosystem.config.cjs --update-env
+          pm2 startOrReload /home/it/smart-wh/deploy/ecosystem.config.cjs --update-env
           pm2 save
           pm2 describe smart-wh-api | sed -n '1,12p'
 
-      - name: Cập nhật cấu hình nginx (nếu runner có quyền sudo)
-        run: |
-          set -euo pipefail
-          if sudo -n true 2>/dev/null; then
-            sudo install -m 644 /srv/smart-wh/app/deploy/nginx-smart-wh.conf /etc/nginx/sites-available/smart-wh.conf
-            sudo ln -sfn /etc/nginx/sites-available/smart-wh.conf /etc/nginx/sites-enabled/smart-wh.conf
-            sudo nginx -t
-            sudo systemctl reload nginx
-          else
-            echo "::notice::Runner không có sudo không mật khẩu — bỏ qua nginx. Nếu file nginx-smart-wh.conf vừa thay đổi, cập nhật tay theo deploy/DEPLOY.md bước 5."
-          fi
-
-      - name: Kiểm tra API sống và đủ file SQL
+      - name: Check API live
         run: |
           set -euo pipefail
           for i in $(seq 1 20); do
             if body=$(curl -fsS --max-time 5 http://127.0.0.1:4005/health); then
               echo "health: $body"
-              echo "$body" | grep -q '"ok":true' || { echo "::error::API trả về không khoẻ: $body"; exit 1; }
+              echo "$body" | grep -q '"ok":true' || { echo "::error::API return error: $body"; exit 1; }
               exit 0
             fi
             sleep 2
           done
-          echo "::error::API không phản hồi sau 40s. Xem log:"
+          echo "::error::API no reply after 40s. View log:"
           pm2 logs smart-wh-api --lines 40 --nostream || true
           exit 1

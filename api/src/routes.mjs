@@ -19,7 +19,7 @@ import {
 import * as accounts from './users.mjs';
 import { config, useDatabase } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
-import { getWarehouse, locMapByKey, placeEntries, placementsByKey, removeEntries, setSlotFill } from './warehouse.mjs';
+import { getWarehouse, placeEntries, placementsByKey, removeEntries, setSlotFill } from './warehouse.mjs';
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
 import { getKpiDetail, getKpiSummary } from './kpi.mjs';
 

@@ -202,7 +202,7 @@ function renderCell(column, row, t, place) {
   }
 }
 
-function SkeletonRow({ index }) {
+function SkeletonRow() {
   return (
     <tr className="skeleton-row" aria-hidden="true">
       <td className="col-check" />

@@ -32,16 +32,6 @@ const KPI_COLUMNS = [
   { key: 'stockDays', label: 'db.kpi.col.aged', width: 82, num: true },
 ];
 
-/** Màu cho từng nhóm mã M1–M6 — cùng tông pastel với phần còn lại của app. */
-const GROUP_COLOR = {
-  M1: '#a78bfa',
-  M2: '#ff7aa8',
-  M3: '#63c5f2',
-  M4: '#35d6b4',
-  M5: '#ffd166',
-  M6: '#8f7cc4',
-};
-
 /**
  * Màu lát theo năm trong các vòng tròn tồn kho.
  * Năm mới nhất giữ màu tím trung tính; hàng nằm kho càng lâu (năm cũ hơn) càng chuyển

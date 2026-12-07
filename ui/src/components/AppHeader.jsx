@@ -26,7 +26,6 @@ export default function AppHeader({
   onOpenDashboard,
   onOpenUsers,
   onOpenGroups,
-  onOpenRacks,
   onChangePassword,
   onToggleDataMode,
   dataModeBusy = false,

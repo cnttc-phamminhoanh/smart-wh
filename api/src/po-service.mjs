@@ -1,9 +1,8 @@
-import { config, sqlFileEnv } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
 import { query } from './db.mjs';
 import { demoStore } from './demo-store.mjs';
 import { sanitizeGroups } from './user-store.mjs';
-import { loadSql } from './sql-loader.mjs';
+import { GOODS_TYPE_SQL, PO_LIST_SQL } from './sql-text.mjs';
 
 export const PO_COLUMNS = [
   'po_no', 'po_id', 'mat_no', 'mat_name', 'mat_type', 'mat_type_desc',
@@ -188,7 +187,7 @@ export const searchGoodsTypes = async ({ q = '', limit = 20 } = {}) => {
   const max = Math.min(Math.max(Number(limit) || 20, 1), 60);
 
   if (sqlData()) {
-    const rows = await query(loadSql(config.sqlFiles.goodsType, sqlFileEnv.goodsType), {
+    const rows = await query(GOODS_TYPE_SQL, {
       q: keyword,
       limit: max,
     });
@@ -455,7 +454,7 @@ export const getPoList = async ({
   const window = windowRange();
 
   if (sqlData()) {
-    const baseSql = loadSql(config.sqlFiles.poList, sqlFileEnv.poList).replace(/;\s*$/, '');
+    const baseSql = PO_LIST_SQL.replace(/;\s*$/, '');
     const cacheKey = JSON.stringify([groups, keyword, typeWord, nccKey]);
 
     let entry = cacheLookup(cacheKey);
@@ -572,7 +571,7 @@ export const getPoRowsForExport = async ({
   const window = windowRange();
 
   if (sqlData()) {
-    const baseSql = loadSql(config.sqlFiles.poList, sqlFileEnv.poList).replace(/;\s*$/, '');
+    const baseSql = PO_LIST_SQL.replace(/;\s*$/, '');
     const params = {};
     const clauses = buildSqlFilters({ groups, typeWord, keyword, allDates, window, ncc: nccKey, params });
     const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -602,7 +601,7 @@ export const getPoRowsForExport = async ({
 /** Chi tiết 1 dòng PO. */
 export const getPoDetail = async ({ poNo, matNo, poId }) => {
   if (sqlData()) {
-    const baseSql = loadSql(config.sqlFiles.poList, sqlFileEnv.poList).replace(/;\s*$/, '');
+    const baseSql = PO_LIST_SQL.replace(/;\s*$/, '');
     const rows = await query(
       `SELECT TOP 1 b.* FROM (${baseSql}) b
        WHERE b.po_no = @poNo AND b.mat_no = @matNo AND b.po_id = @poId`,

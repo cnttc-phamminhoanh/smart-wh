@@ -622,13 +622,6 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
     );
   };
 
-  /* Ngay da chon nam sau hom nay = o ke chi la giu truoc cho lo hang chua ve. */
-  const isFuture = (() => {
-    const now = new Date();
-    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
-    return placedOn > local.toISOString().slice(0, 10);
-  })();
-
   const lane = (rack) => (rack.label.c <= LANE_SPLIT ? 'left' : 'right');
   // Khu G (kệ sắt dự phòng) nằm luôn trong làn theo đúng cột của nó, dùng chung kiểu thẻ + đường nối.
   const gLeft = racks.filter((rack) => rack.zone === 'G' && lane(rack) === 'left')
@@ -741,7 +734,7 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
                     </button>
                   </span>
                 ))}
-                {!picked.length && <span className="pk-empty">{t('wh.noSlot')}</span>}
+                {!picked.length && <span className="pk-empty">{t('wh.noSlotPicked')}</span>}
               </div>
               {picked.length > 0 && !touched && (
                 <span className="pk-auto-note">

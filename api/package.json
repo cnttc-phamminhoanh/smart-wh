@@ -6,7 +6,9 @@
   "description": "Smart WH - API danh sach PO (Express + SQL Server)",
   "scripts": {
     "dev": "node --watch src/server.mjs",
-    "start": "node src/server.mjs"
+    "start": "node src/server.mjs",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix"
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -14,5 +16,10 @@
     "exceljs": "^4.4.0",
     "express": "^5.1.0",
     "mssql": "^11.0.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.4",
+    "globals": "^17.15.0"
   }
 }
