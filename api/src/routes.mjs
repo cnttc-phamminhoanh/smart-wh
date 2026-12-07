@@ -1,0 +1,400 @@
+import { Router } from 'express';
+
+import { requireAuth } from './auth.mjs';
+import { getPoDetail, getPoList, searchGoodsTypes } from './po-service.mjs';
+import { buildPoWorkbook } from './po-export.mjs';
+import {
+  MIN_PASSWORD_LENGTH,
+  checkStoredPassword,
+  getUserGroups,
+  getUserRacks,
+  getUserShelf,
+  hasCustomPassword,
+  setPassword,
+  setUserGroups,
+  setUserRacks,
+  setUserShelf,
+  sanitizeShelf,
+} from './user-store.mjs';
+import * as accounts from './users.mjs';
+import { config, useDatabase } from './config.mjs';
+import { sqlData } from './data-mode.mjs';
+import { getWarehouse, locMapByKey, placeEntries, placementsByKey, removeEntries, setSlotFill } from './warehouse.mjs';
+import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
+import { getKpiDetail, getKpiSummary } from './kpi.mjs';
+
+/**
+ * Nhóm mã / dãy kệ: đã nối SQL Server và đã tạo bảng swh.* thì đọc từ DB,
+ * chưa sẵn sàng (demo hoặc chưa chạy script) thì dùng file JSON như trước.
+ */
+const sqlAccounts = async () => useDatabase && (await accounts.usersReady());
+
+const groupsOf = async (user) => ((await sqlAccounts())
+  ? accounts.getGroups(user.id)
+  : getUserGroups(user.username));
+
+const saveGroupsOf = async (user, list) => ((await sqlAccounts())
+  ? accounts.setGroups(user.id, list)
+  : setUserGroups(user.username, list));
+
+const racksOf = async (user) => ((await sqlAccounts())
+  ? accounts.getRacks(user.id)
+  : getUserRacks(user.username));
+
+const saveRacksOf = async (user, list) => ((await sqlAccounts())
+  ? accounts.setRacks(user.id, list)
+  : setUserRacks(user.username, list));
+
+export const apiRouter = Router();
+
+apiRouter.use(requireAuth);
+
+apiRouter.get('/goods-types', async (req, res) => {
+  const items = await searchGoodsTypes({
+    q: req.query.q ?? '',
+    limit: req.query.limit ?? 20,
+  });
+  res.json({ items });
+});
+
+/** Nhóm mã NPL mà tài khoản đang đăng nhập đã cấu hình. */
+apiRouter.get('/me/groups', async (req, res, next) => {
+  try {
+    res.json({
+      groups: await groupsOf(req.user),
+      customPassword: (await sqlAccounts()) ? true : hasCustomPassword(req.user.username),
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Lưu cấu hình nhóm mã cho tài khoản đang đăng nhập. */
+apiRouter.put('/me/groups', async (req, res, next) => {
+  try {
+    const groups = await saveGroupsOf(req.user, req.body?.groups ?? []);
+    res.json({ groups });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Đổi mật khẩu của tài khoản đang đăng nhập. */
+apiRouter.post('/me/password', async (req, res, next) => {
+  const username = req.user.username;
+  const current = String(req.body?.currentPassword ?? '');
+  const password = String(req.body?.newPassword ?? '');
+
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    res.status(400).json({
+      error: { code: 'PASSWORD_TOO_SHORT', message: `Mật khẩu mới cần ít nhất ${MIN_PASSWORD_LENGTH} ký tự` },
+    });
+    return;
+  }
+
+  try {
+    if (await sqlAccounts()) {
+      await accounts.changePassword(req.user.id, current, password);
+      res.json({ ok: true, custom: true });
+      return;
+    }
+
+    const stored = checkStoredPassword(username, current);
+    const currentOk = stored === null
+      ? current === config.auth.password
+      : stored;
+    if (!currentOk) {
+      res.status(400).json({
+        error: { code: 'WRONG_PASSWORD', message: 'Mật khẩu hiện tại không đúng' },
+      });
+      return;
+    }
+
+    setPassword(username, password);
+    res.json({ ok: true, custom: true });
+  } catch (error) {
+    if (error.status === 400) {
+      res.status(400).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    next(error);
+  }
+});
+
+/** Kệ PO của tài khoản đang đăng nhập: khoá + thời điểm + vị trí kệ trong kho (nếu đã lên kệ). */
+apiRouter.get('/me/shelf', async (req, res) => {
+  const shelf = getUserShelf(req.user.username);
+  const locs = await placementsByKey();
+  res.json({
+    items: shelf.map(({ key, at }) => {
+      const list = locs.get(key) || [];
+      return {
+        key,
+        at,
+        loc: list[0]?.loc ?? null,
+        on: list[0]?.on || '',
+        slots: list,
+      };
+    }),
+    count: shelf.length,
+  });
+});
+
+/** Toàn bộ ô kệ đang chứa một dòng PO (một PO có thể nằm nhiều ô). */
+apiRouter.get('/warehouse/f3/slots', async (req, res, next) => {
+  try {
+    const key = String(req.query?.key || '').trim();
+    if (!key) {
+      res.status(400).json({ error: { code: 'BAD_KEY', message: 'Thiếu khoá PO.' } });
+      return;
+    }
+    const map = await placementsByKey();
+    res.json({ key, slots: map.get(key) || [] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Lên kệ thêm PO / bỏ PO khỏi kệ trong cùng một lần gọi. */
+apiRouter.put('/me/shelf', (req, res) => {
+  const rawAdd = Array.isArray(req.body?.add) ? req.body.add : [];
+  const removeKeys = new Set(
+    (Array.isArray(req.body?.remove) ? req.body.remove : [])
+      .map((key) => String(key ?? '').trim())
+      .filter(Boolean),
+  );
+
+  const current = getUserShelf(req.user.username);
+  const existing = new Set(current.map((entry) => entry.key));
+  const added = sanitizeShelf(rawAdd).filter((entry) => !existing.has(entry.key));
+  const next = [
+    ...added,
+    ...current.filter((entry) => !removeKeys.has(entry.key)),
+  ];
+
+  const shelf = setUserShelf(req.user.username, next);
+  res.json({
+    items: shelf.map(({ key, at }) => ({ key, at })),
+    count: shelf.length,
+    added: shelf.length - current.length + current.filter((entry) => removeKeys.has(entry.key)).length,
+    removed: current.filter((entry) => removeKeys.has(entry.key)).length,
+  });
+});
+
+/** Dãy kệ tài khoản tự khai báo là mình quản lý (dùng để gợi ý ô trống). */
+apiRouter.get('/me/racks', async (req, res, next) => {
+  try {
+    res.json({ racks: await racksOf(req.user) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Lưu danh sách dãy kệ mình quản lý. */
+apiRouter.put('/me/racks', async (req, res, next) => {
+  try {
+    const racks = await saveRacksOf(req.user, req.body?.racks ?? []);
+    res.json({ racks });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Kho F3: sơ đồ kệ + hàng đang nằm trên từng ô. */
+apiRouter.get('/warehouse/f3', async (req, res, next) => {
+  try {
+    const data = await getWarehouse();
+    res.json({ ...data, canEdit: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Dashboard quản lý kho: 6 thẻ số liệu + 3 biểu đồ (hiện dùng số liệu trong Excel). */
+apiRouter.get('/dashboard', (req, res) => {
+  res.json(getDashboard());
+});
+
+/** Một trang của bảng chi tiết nhập hàng / tồn kho (có tìm kiếm). */
+apiRouter.get('/dashboard/detail', (req, res) => {
+  const type = req.query.type === 'stock' ? 'stock' : 'receipts';
+  res.json(getDetail(type, {
+    q: req.query.q ?? '',
+    page: req.query.page,
+    pageSize: req.query.pageSize,
+    month: req.query.month ?? '',
+    matType: req.query.matType ?? '',
+    matGroup: req.query.matGroup ?? '',
+  }));
+});
+
+/** Bốn con số KPI của dashboard, tính từ dữ liệu mua hàng thật trong ERP. */
+/* Câu tính KPI phải quét toàn bộ lịch sử mua hàng (~1,4 giây/lần).
+   Giữ kết quả trong bộ nhớ và tính lại ngầm: khách mở dashboard luôn nhận số có sẵn ngay,
+   số liệu cũ nhất chỉ 30 giây. */
+let kpiCache = { at: 0, data: null, running: false };
+const refreshKpi = () => {
+  if (kpiCache.running) return;
+  kpiCache = { ...kpiCache, running: true };
+  getKpiSummary()
+    .then((data) => {
+      kpiCache = { at: Date.now(), data, running: false };
+    })
+    .catch(() => {
+      kpiCache = { ...kpiCache, running: false };
+    });
+};
+
+apiRouter.get('/dashboard/kpi', async (req, res, next) => {
+  /* Chế độ dữ liệu mẫu: dùng 4 con số có sẵn trong file Excel, không đụng ERP. */
+  if (!sqlData()) {
+    res.json(getDemoKpi());
+    return;
+  }
+  try {
+    if (!kpiCache.data) {
+      kpiCache = { at: Date.now(), data: await getKpiSummary(), running: false };
+    } else if (Date.now() - kpiCache.at > 30000) {
+      refreshKpi();
+    }
+    res.json(kpiCache.data);
+  } catch (err) {
+    kpiCache = { at: 0, data: null, running: false };
+    next(err);
+  }
+});
+
+/* Hâm nóng sẵn 4 con số KPI ngay sau khi máy chủ chạy: lần mở dashboard đầu tiên
+   cũng không phải chờ câu truy vấn nặng. Lỗi thì bỏ qua, lần mở sau sẽ tính lại. */
+setTimeout(() => { if (sqlData()) refreshKpi(); }, 4000);
+
+/** Bảng chi tiết mở ra khi bấm một thẻ KPI (tồn kho / giao sớm / tồn > 1 tháng / sắp về). */
+apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {
+  /* Chế độ dữ liệu mẫu: không có bảng chi tiết (bảng này tính từ ERP thật). */
+  if (!sqlData()) {
+    res.json({ demo: true, kind: req.query.kind ?? 'stock', total: 0, pages: 1, page: 1, totalAmount: 0, rows: [] });
+    return;
+  }
+  try {
+    res.json(await getKpiDetail({
+      kind: req.query.kind ?? 'stock',
+      q: req.query.q ?? '',
+      page: req.query.page,
+      pageSize: req.query.pageSize,
+    }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Xếp một nhóm PO lên một ô kệ của kho F3 (một lần cho cả nhóm). */
+apiRouter.put('/warehouse/f3/place', async (req, res) => {
+  try {
+    const result = await placeEntries(req.body?.loc, req.body?.entries, req.user.username, req.body?.on);
+    // PO vừa lên kệ cũng được ghi vào "kệ của tôi" để xem lại nhanh trong danh sách PO.
+    const current = getUserShelf(req.user.username);
+    const known = new Set(current.map((entry) => entry.key));
+    const add = (Array.isArray(req.body?.entries) ? req.body.entries : [])
+      .filter((entry) => entry?.key && !known.has(entry.key));
+    if (add.length) {
+      setUserShelf(req.user.username, [
+        ...add.map((entry) => ({ key: entry.key, row: entry })),
+        ...current,
+      ]);
+    }
+    const warehouse = await getWarehouse();
+    res.json({ ...result, warehouse: warehouse.stats });
+  } catch (error) {
+    if (error?.code === 'ONE_SLOT_ONLY') {
+      res.status(409).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    if (error?.code === 'BAD_LOCATION' || error?.code === 'EMPTY' || error?.code === 'BAD_DATE') {
+      res.status(400).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    throw error;
+  }
+});
+
+/** Bỏ hàng khỏi ô kệ. */
+apiRouter.put('/warehouse/f3/remove', async (req, res, next) => {
+  try {
+    const result = await removeEntries(req.body?.loc, req.body?.keys);
+    const warehouse = await getWarehouse();
+    res.json({ ...result, warehouse: warehouse.stats });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Mức độ đầy (%) của một ô kệ — người quản lý tự ước lượng. */
+apiRouter.put('/warehouse/f3/fill', async (req, res) => {
+  try {
+    const result = await setSlotFill(req.body?.loc, req.body?.pct, req.user.username);
+    res.json(result);
+  } catch (error) {
+    if (error?.code === 'BAD_LOCATION' || error?.code === 'BAD_PCT') {
+      res.status(400).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    throw error;
+  }
+});
+
+/** Danh sách PO. */
+apiRouter.get('/po-list', async (req, res, next) => {
+  const onShelf = req.query.shelf === '1';
+  try {
+    const result = await getPoList({
+      userGroups: await groupsOf(req.user),
+      q: req.query.q ?? '',
+      type: req.query.type ?? '',
+      ncc: req.query.ncc ?? '',
+      page: req.query.page,
+      pageSize: req.query.pageSize,
+      sortBy: req.query.sortBy,
+      sortDir: req.query.sortDir,
+      shelf: onShelf,
+      userShelf: onShelf ? getUserShelf(req.user.username) : [],
+    });
+    res.json(result);
+  } catch (error) {
+    next(error);
+  }
+});
+
+/* Xuất Excel đúng bộ lọc đang xem (q / type / nhóm mã của tài khoản / kệ PO). */
+apiRouter.get('/po-export', async (req, res, next) => {
+  const onShelf = req.query.shelf === '1';
+  try {
+    const { buffer, fileName } = await buildPoWorkbook({
+      userGroups: await groupsOf(req.user),
+      q: req.query.q ?? '',
+      type: req.query.type ?? '',
+      ncc: req.query.ncc ?? '',
+      lang: req.query.lang ?? 'vi',
+      shelf: onShelf,
+      userShelf: onShelf ? getUserShelf(req.user.username) : [],
+    });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
+  } catch (error) {
+    next(error);
+  }
+});
+
+apiRouter.get('/po-detail', async (req, res) => {
+  const row = await getPoDetail({
+    poNo: String(req.query.poNo ?? '').trim(),
+    matNo: String(req.query.matNo ?? '').trim(),
+    poId: req.query.poId,
+  });
+  if (!row) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy PO' } });
+    return;
+  }
+  res.json({ row });
+});

@@ -1,0 +1,185 @@
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Lỗi tạm thời: máy chủ API đang khởi động lại / đường truyền bị ngắt.
+// Gặp mấy lỗi này thì thử lại vài lần thay vì báo lỗi ngay cho người dùng.
+const TRANSIENT_STATUS = new Set([502, 503, 504]);
+const MAX_RETRY = 3;
+const RETRY_DELAYS = [300, 700, 1400];
+
+const request = async (path, options = {}, attempt = 0) => {
+  const retryLater = async () => {
+    await sleep(RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)]);
+    return request(path, options, attempt + 1);
+  };
+
+  let response;
+  try {
+    response = await fetch(path, {
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+    });
+  } catch (error) {
+    // Người dùng đổi bộ lọc / rời trang -> không thử lại.
+    if (error.name === 'AbortError') throw error;
+
+    if (attempt < MAX_RETRY) return retryLater();
+
+    const wrapped = new Error('Không kết nối được máy chủ dữ liệu. Vui lòng thử lại.');
+    wrapped.code = 'NETWORK';
+    throw wrapped;
+  }
+
+  // Đọc dạng text trước: proxy của Vite khi API chưa lên trả 500 kèm text thường
+  // (không phải JSON) — đó là lỗi tạm thời, còn 500 có JSON mới là lỗi thật của API.
+  const raw = await response.text().catch(() => '');
+  let payload = null;
+  try {
+    payload = raw ? JSON.parse(raw) : null;
+  } catch {
+    payload = null;
+  }
+
+  const transient = TRANSIENT_STATUS.has(response.status)
+    || (response.status >= 500 && !payload);
+
+  if (transient && attempt < MAX_RETRY) return retryLater();
+
+  if (!response.ok) {
+    const error = new Error(payload?.error?.message ?? `Lỗi ${response.status}`);
+    error.code = payload?.error?.code;
+    error.status = response.status;
+    throw error;
+  }
+  return payload;
+};
+
+const toQuery = (params) => {
+  const search = new URLSearchParams();
+  Object.entries(params).forEach(([key, value]) => {
+    if (value === undefined || value === null || value === '') return;
+    search.set(key, Array.isArray(value) ? value.join(',') : String(value));
+  });
+  const text = search.toString();
+  return text ? `?${text}` : '';
+};
+
+export const api = {
+  login: (username, password) =>
+    request('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+
+  logout: () => request('/api/auth/logout', { method: 'POST' }),
+
+  me: () => request('/api/auth/me'),
+
+  goodsTypes: (q, signal) =>
+    request(`/api/goods-types${toQuery({ q, limit: 24 })}`, { signal }),
+
+  myGroups: (signal) => request('/api/me/groups', { signal }),
+
+  saveMyGroups: (groups) =>
+    request('/api/me/groups', { method: 'PUT', body: JSON.stringify({ groups }) }),
+
+  /* Kệ PO: danh sách PO người dùng tự chọn để theo dõi riêng. */
+  myShelf: (signal) => request('/api/me/shelf', { signal }),
+
+  saveShelf: (payload) =>
+    request('/api/me/shelf', { method: 'PUT', body: JSON.stringify(payload) }),
+
+  /* Dãy kệ tôi quản lý: dùng để gợi ý ô trống đúng khu vực mình phụ trách. */
+  myRacks: (signal) => request('/api/me/racks', { signal }),
+
+  saveMyRacks: (racks) =>
+    request('/api/me/racks', { method: 'PUT', body: JSON.stringify({ racks }) }),
+
+  /* Kho F3: sơ đồ kệ + hàng đang nằm trên từng ô kệ. */
+  warehouseF3: (signal) => request('/api/warehouse/f3', { signal }),
+
+  /* Mọi ô kệ đang chứa một dòng PO (một PO có thể chia nhiều ô). */
+  slotsOf: (key) => request(`/api/warehouse/f3/slots?key=${encodeURIComponent(key)}`),
+
+  /* Dashboard quản lý kho: 6 thẻ số liệu + 3 biểu đồ. */
+  dashboard: (signal) => request('/api/dashboard', { signal }),
+
+  /* 4 con số KPI + bảng chi tiết khi bấm vào thẻ (dữ liệu mua hàng thật trong ERP). */
+  kpiSummary: (signal) => request('/api/dashboard/kpi', { signal }),
+  kpiDetail: ({ kind = 'stock', q = '', page = 1, pageSize = 50 } = {}, signal) => {
+    const params = new URLSearchParams({
+      kind, page: String(page), pageSize: String(pageSize),
+    });
+    if (q) params.set('q', q);
+    return request(`/api/dashboard/kpi/detail?${params.toString()}`, { signal });
+  },
+  dashboardDetail: (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}, signal) => {
+    const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize) });
+    if (q) params.set('q', q);
+    if (month) params.set('month', month);
+    if (matType) params.set('matType', matType);
+    if (matGroup) params.set('matGroup', matGroup);
+    return request(`/api/dashboard/detail?${params.toString()}`, { signal });
+  },
+
+  /** Xếp PO lên ô kệ. `on` = ngày lên kệ thực tế (yyyy-mm-dd), bỏ trống thì máy chủ lấy hôm nay. */
+  placeOnShelf: (loc, entries, on) =>
+    request('/api/warehouse/f3/place', {
+      method: 'PUT',
+      body: JSON.stringify({ loc, entries, on }),
+    }),
+
+  removeFromShelfSlot: (loc, keys) =>
+    request('/api/warehouse/f3/remove', {
+      method: 'PUT',
+      body: JSON.stringify({ loc, keys }),
+    }),
+
+  /** Mức độ đầy (%) của một ô kệ. */
+  setSlotFill: (loc, pct) =>
+    request('/api/warehouse/f3/fill', {
+      method: 'PUT',
+      body: JSON.stringify({ loc, pct }),
+    }),
+
+  changePassword: (currentPassword, newPassword) =>
+    request('/api/me/password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+
+  /* Quản lý tài khoản (chỉ admin). */
+  adminUsers: (signal) => request('/api/admin/users', { signal }),
+
+  adminCreateUser: (payload) =>
+    request('/api/admin/users', { method: 'POST', body: JSON.stringify(payload) }),
+
+  adminUpdateUser: (id, payload) =>
+    request(`/api/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+
+  adminResetPassword: (id, password) =>
+    request(`/api/admin/users/${id}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+
+  adminUserConfig: (id, signal) => request(`/api/admin/users/${id}/config`, { signal }),
+
+  /** Gợi ý nhân viên (emp_no/emp_name) để tạo tài khoản. */
+  adminEmployees: (q, signal) =>
+    request(`/api/admin/employees${toQuery({ q, limit: 12 })}`, { signal }),
+
+  /** Công tắc nguồn dữ liệu PO: 'db' (ERP thật) hoặc 'demo' (dữ liệu mẫu). */
+  adminDataMode: (signal) => request('/api/admin/data-mode', { signal }),
+
+  adminSetDataMode: (mode) =>
+    request('/api/admin/data-mode', { method: 'PUT', body: JSON.stringify({ mode }) }),
+
+  poList: (params, signal) =>
+    request(`/api/po-list${toQuery({ ...params, shelf: params?.shelf ? 1 : undefined })}`, { signal }),
+
+  /* Link tải Excel: mở bằng thẻ <a download> để trình duyệt tự tải, không qua fetch. */
+  poExportUrl: (params) => `/api/po-export${toQuery({ ...params, shelf: params?.shelf ? 1 : undefined })}`,
+
+  poDetail: (params, signal) => request(`/api/po-detail${toQuery(params)}`, { signal }),
+};

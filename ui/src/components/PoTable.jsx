@@ -1,0 +1,690 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronsUpDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
+  Columns3,
+  FileSpreadsheet,
+  Package,
+  Plus,
+  RefreshCw,
+  AlertTriangle,
+  Search,
+  X,
+} from 'lucide-react';
+
+import { api } from '../api.js';
+import { PO_COLUMNS } from '../lib/columns.js';
+import { shelfKeyOf } from '../lib/shelf.js';
+import NccFilter from './NccFilter.jsx';
+import {
+  formatDate,
+  formatNumber,
+  todayIso,
+  formatPercent,
+  formatUsd,
+  gapLabel,
+  gapTone,
+  gapNote,
+} from '../lib/format.js';
+import StatusBadge from './StatusBadge.jsx';
+import MatCode from './MatCode.jsx';
+import { statusInfo } from '../lib/status.js';
+import { useI18n } from '../lib/i18n.jsx';
+import { useEffect, useRef, useState } from 'react';
+
+const ACCENT = {
+  amber: '#ffd166',
+  lemon: '#ffe9a8',
+  slate: '#ded3ec',
+};
+
+const tierClass = (tier) => (tier === 'core' ? '' : `tier-${tier}`);
+
+const alignClass = (align) => {
+  if (align === 'right') return 'num';
+  if (align === 'center') return 'center';
+  return '';
+};
+
+const headAlignClass = (align) => {
+  if (align === 'right') return 'num-head';
+  if (align === 'center') return 'center-head';
+  return '';
+};
+
+const skeletonWidth = (key) => {
+  const map = {
+    po_no: ['72%', '38%'],
+    mat_no: ['62%', '84%'],
+    mat_type: ['46%'],
+    status_po: ['76%'],
+    po_qty: ['58%'],
+  };
+  return map[key] ?? ['64%'];
+};
+
+function renderCell(column, row, t, place) {
+  // Ô lên kệ sớm nhất làm đại diện; các ô còn lại gộp vào "+N"
+  const firstSlot = place?.slots?.length
+    ? place.slots.reduce((a, b) => ((a.on || '') <= (b.on || '') ? a : b))
+    : null;
+  const loc = firstSlot?.loc || place?.loc;
+  const onShelf = firstSlot?.on || place?.on;
+  switch (column.key) {
+    case 'po_no':
+      return (
+        <div className="cell-po">
+          <span className="po-head">
+            <span className="po-no" title={row.po_no}>{row.po_no}</span>
+            <span className="po-id">#{row.po_id}</span>
+          </span>
+          {loc && (
+            <span className="po-meta">
+              <span
+                className="po-loc"
+                title={
+                  place.slots?.length > 1
+                    ? place.slots.map((slot) => `${slot.loc} · ${formatDate(slot.on)}`).join('\n')
+                    : onShelf ? `${loc} · ${formatDate(onShelf)}` : loc
+                }
+              >
+                {loc}
+              </span>
+              {onShelf && (
+                <i
+                  className="po-loc-day"
+                  data-future={onShelf > todayIso() || undefined}
+                  data-today={onShelf === todayIso() || undefined}
+                >
+                  {formatDate(onShelf)}
+                </i>
+              )}
+              {place.slots?.length > 1 && (
+                <b className="po-loc-more">+{place.slots.length - 1}</b>
+              )}
+            </span>
+          )}
+        </div>
+      );
+    case 'mat_no':
+      return (
+        <div className="cell-item">
+          <MatCode code={row.mat_no} />
+          <span className="mat-name" title={row.mat_name}>{row.mat_name || '—'}</span>
+        </div>
+      );
+    case 'mat_type':
+      return (
+        <div className="cell-type">
+          <span className="mat-type">{row.mat_type || '—'}</span>
+          <span className="type-desc" title={row.mat_type_desc}>{row.mat_type_desc}</span>
+        </div>
+      );
+    case 'status_po':
+      return <StatusBadge status={row.status_po} short />;
+    case 'po_qty':
+      return (
+        <span className="qty-cell">
+          {formatNumber(row.po_qty)}
+          {row.po_unit_no ? <i className="qty-unit">{row.po_unit_no}</i> : null}
+        </span>
+      );
+    case 'temp_rcv_qty':
+      return (
+        <span className="qty-cell">
+          {formatNumber(row.temp_rcv_qty)}
+          {row.temp_rcv_unit_no ? <i className="qty-unit">{row.temp_rcv_unit_no}</i> : null}
+        </span>
+      );
+    case 'temp_foc_qty':
+      return (
+        <span className={row.temp_foc_qty ? 'qty-cell' : 'qty-cell dim'}>
+          {formatNumber(row.temp_foc_qty)}
+        </span>
+      );
+    case 'temp_rcv_date':
+    case 'su_reply_date':
+    case 'pmc_date':
+    case 'po_date':
+      return (
+        <span className={row[column.key] ? 'date-cell' : 'date-cell dim'}>
+          {formatDate(row[column.key])}
+        </span>
+      );
+    case 'late_date':
+    case 'gap_pmc_date': {
+      const value = row[column.key];
+      const note = gapNote(value, {
+        kind: column.key === 'gap_pmc_date' ? 'pmc' : 'su',
+        received: Boolean(row.temp_rcv_date),
+      });
+      const title = note
+        ?? (value === null || value === undefined ? t('table.gapNoRcv') : t('table.noGap'));
+      return (
+        <span className="pill-gap" data-tone={gapTone(value)} title={title}>
+          {gapLabel(value)}
+        </span>
+      );
+    }
+    case 'total_fail_qty':
+    case 'fail_foc_qty': {
+      const value = Number(row[column.key] ?? 0);
+      return (
+        <span className={value > 0 ? 'qty-cell' : 'qty-cell dim'} style={value > 0 ? { color: '#cd2f47' } : undefined}>
+          {formatNumber(row[column.key])}
+        </span>
+      );
+    }
+    case 'r_total_fail_qty':
+    case 'r_fail_qty':
+    case 'r_fail_foc_qty': {
+      const value = Number(row[column.key] ?? 0);
+      return (
+        <span className={value > 0 ? 'qty-cell' : 'qty-cell dim'} style={value > 0 ? { color: '#cd2f47' } : undefined}>
+          {formatPercent(row[column.key])}
+        </span>
+      );
+    }
+    case 'temp_rcv_usd': {
+      const value = Number(row.temp_rcv_usd ?? 0);
+      return (
+        <span className={value > 0 ? 'qty-cell' : 'qty-cell dim'}>
+          {formatUsd(row.temp_rcv_usd)}
+        </span>
+      );
+    }
+    default:
+      return String(row[column.key] ?? '—');
+  }
+}
+
+function SkeletonRow({ index }) {
+  return (
+    <tr className="skeleton-row" aria-hidden="true">
+      <td className="col-check" />
+      {PO_COLUMNS.map((column) => (
+        <td key={column.key} className={['tier', tierClass(column.tier)].filter(Boolean).join(' ')}>
+          {skeletonWidth(column.key).map((width, i) => (
+            <div
+              key={i}
+              className="skeleton"
+              style={{ width, height: i === 0 ? 12 : 9, marginBottom: i === 0 ? 5 : 0 }}
+            />
+          ))}
+        </td>
+      ))}
+    </tr>
+  );
+}
+
+/** Đang bôi đen chữ trong bảng thì không mở chi tiết — người dùng chỉ muốn copy. */
+const hasTextSelection = () => {
+  const selection = window.getSelection();
+  return Boolean(selection && !selection.isCollapsed && selection.toString().trim());
+};
+
+export default function PoTable({
+  data,
+  loading,
+  error,
+  applied,
+  groups = [],
+  forceAll,
+  keyword = '',
+  onSearchKeyword,
+  onClearKeyword,
+  onNcc,
+  onToggleAll,
+  onSort,
+  onRow,
+  onPage,
+  onPageSize,
+  onRetry,
+  onClearSearch,
+  mode,
+  selected,
+  shelfKeys,
+  shelfLocs,
+  shelfCount = 0,
+  shelfMode = false,
+  shelfBusy = false,
+  notice = '',
+  onToggleSelect,
+  onToggleSelectPage,
+  onShelfAdd,
+  onShelfRemove,
+  onClearSelection,
+  onToggleShelfMode,
+}) {
+  const { t, lang } = useI18n();
+  const openTimer = useRef(null);
+  const typeTimer = useRef(null);
+  const tableRef = useRef(null);
+  const [term, setTerm] = useState(keyword ?? '');
+
+  // Số cột đang thực sự hiện (cột phụ bị ẩn theo bề ngang màn hình / nút "Xem đủ cột").
+  // Ô thông báo rỗng phải gộp đúng số cột này, nếu gộp thừa thì các cột hiện bị bóp lại
+  // và hàng tiêu đề không trải hết bề ngang bảng.
+  const [visibleCols, setVisibleCols] = useState(PO_COLUMNS.length + 1);
+
+  useEffect(() => {
+    const table = tableRef.current;
+    if (!table) return undefined;
+    const count = () => {
+      const heads = table.querySelectorAll('thead th');
+      let total = 0;
+      heads.forEach((th) => {
+        if (getComputedStyle(th).display !== 'none') total += 1;
+      });
+      if (total > 0) setVisibleCols(total);
+    };
+    count();
+    window.addEventListener('resize', count);
+    return () => window.removeEventListener('resize', count);
+  }, [forceAll]);
+
+  // Ô tìm trong bảng phản chiếu từ khóa đang áp dụng (bị xoá từ chip × cũng trống theo).
+  useEffect(() => {
+    setTerm(keyword ?? '');
+  }, [keyword]);
+
+  useEffect(() => () => clearTimeout(typeTimer.current), []);
+
+  // Gõ là tìm luôn: chờ 350ms sau lần gõ cuối rồi mới gọi, tránh bắn request mỗi ký tự.
+  const changeTerm = (value) => {
+    setTerm(value);
+    clearTimeout(typeTimer.current);
+    typeTimer.current = setTimeout(() => {
+      const next = value.trim();
+      if (next !== String(keyword ?? '').trim()) onSearchKeyword?.(next);
+    }, 350);
+  };
+
+  const submitTerm = (event) => {
+    event.preventDefault();
+    clearTimeout(typeTimer.current);
+    onSearchKeyword?.(term.trim());
+  };
+
+  const clearTerm = () => {
+    clearTimeout(typeTimer.current);
+    setTerm('');
+    onClearKeyword?.();
+  };
+
+  // Tải Excel: dùng thẻ <a> để trình duyệt tải file bằng cookie đăng nhập hiện có.
+  const exportExcel = () => {
+    const link = document.createElement('a');
+    link.href = api.poExportUrl({ q: applied.q, type: applied.type, ncc: applied.ncc, lang });
+    link.download = '';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  // Mở chi tiết trễ 200ms: nếu người dùng bấm 2 lần để bôi đen 1 từ thì không mở.
+  const scheduleOpen = (row) => {
+    clearTimeout(openTimer.current);
+    openTimer.current = setTimeout(() => {
+      if (hasTextSelection()) return;
+      onRow(row);
+    }, 200);
+  };
+
+  useEffect(() => () => clearTimeout(openTimer.current), []);
+  const rows = data?.rows ?? [];
+  // Chọn dòng để lên kệ: khoá là "po_no|po_id|mat_no".
+  const pageKeys = rows.map((row) => shelfKeyOf(row));
+  const picked = selected ?? new Set();
+  const pickedCount = picked.size;
+  const pickedOnShelf = [...picked.keys()].filter((key) => shelfKeys?.has(key) || shelfLocs?.has(key)).length;
+  const pageAllPicked = pageKeys.length > 0 && pageKeys.every((key) => picked.has(key));
+  // Lên kệ giờ là chọn đúng ô kệ trong kho, nên PO đã có trên kệ vẫn xếp lại / đổi ô được.
+  const canAdd = pickedCount > 0;
+  const canRemove = pickedOnShelf > 0;
+  const total = data?.total ?? 0;
+  const pageSize = data?.pageSize ?? applied.pageSize;
+  const page = data?.page ?? applied.page;
+  const pages = Math.max(Math.ceil(total / pageSize), 1);
+  const start = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const end = Math.min(page * pageSize, total);
+  const hasFilter = Boolean(applied.q);
+  const firstLoad = loading && !data;
+  const groupLabel = groups.length
+    ? groups.slice(0, 3).join(', ') + (groups.length > 3 ? ` +${groups.length - 3}` : '')
+    : t('groups.none');
+
+  // Đánh dấu ranh giới nhóm Mã NPL (chỉ khi đang sắp theo cột Mã & tên NPL,
+  // vì lúc đó các dòng cùng mã mới nằm liền nhau).
+  const groupMarks = (() => {
+    if (applied.sortBy !== 'mat_no') return [];
+    let groupIndex = -1;
+    return rows.map((row, index) => {
+      const prev = rows[index - 1];
+      const next = rows[index + 1];
+      const start = index > 0 && row.mat_no !== prev?.mat_no;
+      if (index === 0 || start) groupIndex += 1;
+      const end = !next || next.mat_no !== row.mat_no;
+      return { start, end, alt: groupIndex % 2 === 1 };
+    });
+  })();
+
+  return (
+    <section className="card table-card">
+      <div className="table-head">
+        <h3 className="table-title">
+          {t('table.title')}
+          <span className="count-pill">{loading && !data ? '…' : `${formatNumber(total)} PO`}</span>
+          <NccFilter value={applied.ncc} onChange={onNcc} />
+          {hasFilter && (
+            <span className="search-chip" title={t('table.searchChipTip')}>
+              <Search size={12} />
+              <b>{applied.q}</b>
+              <button
+                type="button"
+                className="search-chip-x"
+                onClick={onClearSearch}
+                aria-label={t('table.searchClear')}
+                title={t('table.searchClear')}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
+          <span
+            className="group-chip is-static"
+            data-on={groups.length > 0}
+            title={t('table.groupChipTip')}
+          >
+            <Columns3 size={12} />
+            {groupLabel}
+          </span>
+          {notice && <span className="shelf-notice">{notice}</span>}
+        </h3>
+
+        <div className="table-head-right">
+          <form className="tb-search" onSubmit={submitTerm} role="search">
+            <Search size={13} className="tb-search-icon" aria-hidden="true" />
+            <input
+              className="tb-search-input"
+              type="search"
+              value={term}
+              placeholder={t('table.searchPlaceholder')}
+              aria-label={t('table.searchAria')}
+              title={t('table.searchAria')}
+              autoComplete="off"
+              onChange={(event) => changeTerm(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape') {
+                  if (term) clearTerm();
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+            {term && (
+              <button
+                type="button"
+                className="tb-search-x"
+                onClick={clearTerm}
+                aria-label={t('table.searchClear')}
+                title={t('table.searchClear')}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </form>
+          <button
+            type="button"
+            className="view-toggle btn-export"
+            onClick={exportExcel}
+            title={t('table.exportTitle')}
+          >
+            <FileSpreadsheet size={14} />
+            {t('table.export')}
+          </button>
+          <button
+            type="button"
+            className="view-toggle"
+            aria-pressed={shelfMode}
+            onClick={onToggleShelfMode}
+            title={t('shelf.tip')}
+          >
+            <Package size={14} />
+            {t('shelf.title')}
+            {shelfCount > 0 && <span className="shelf-count">{formatNumber(shelfCount)}</span>}
+          </button>
+          <button
+            type="button"
+            className="view-toggle"
+            aria-pressed={forceAll}
+            onClick={onToggleAll}
+            title={t('table.allColsTitle')}
+          >
+            <Columns3 size={14} />
+            {forceAll ? t('table.allColsOn') : t('table.allCols')}
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="table-error">
+          <AlertTriangle size={15} />
+          <span>{error}</span>
+          <button type="button" className="page-btn" onClick={onRetry}>
+            <RefreshCw size={13} /> {t('table.retry')}
+          </button>
+        </div>
+      )}
+
+      <div className={`table-scroll${forceAll ? ' force-all' : ''}${loading && data ? ' is-loading' : ''}`}>
+        <table className="po-table" ref={tableRef}>
+          <thead>
+            <tr>
+              <th className="col-check" scope="col">
+                <input
+                  type="checkbox"
+                  className="row-check"
+                  checked={pageAllPicked}
+                  onChange={() => onToggleSelectPage?.(rows, pageAllPicked)}
+                  aria-label={t('shelf.pickAll')}
+                  title={t('shelf.pickAll')}
+                />
+              </th>
+              {PO_COLUMNS.map((column) => {
+                const active = applied.sortBy === column.key;
+                const label = t(column.labelKey);
+                return (
+                  <th
+                    key={column.key}
+                    scope="col"
+                    className={[
+                      column.className,
+                      tierClass(column.tier),
+                      headAlignClass(column.align),
+                    ].filter(Boolean).join(' ')}
+                    title={t(column.hintKey)}
+                  >
+                    {column.sortable ? (
+                      <button
+                        type="button"
+                        className="sort-btn"
+                        data-active={active}
+                        onClick={() => onSort(column.key)}
+                        title={t('table.sortTitle', { col: label })}
+                      >
+                        <span className="th-label">{label}</span>
+                        {column.tier === 'core' && (active
+                          ? (applied.sortDir === 'asc' ? <ArrowUp /> : <ArrowDown />)
+                          : <ChevronsUpDown />)}
+                      </button>
+                    ) : <span className="th-label">{label}</span>}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+
+          <tbody>
+            {firstLoad && Array.from({ length: 9 }).map((_, index) => (
+              <SkeletonRow key={index} index={index} />
+            ))}
+
+            {!firstLoad && rows.map((row, index) => {
+              const accent = ACCENT[statusInfo(row.status_po).tone] ?? ACCENT.slate;
+              const mark = groupMarks[index] ?? {};
+              return (
+                <tr
+                  key={`${row.po_no}-${row.po_id}-${row.mat_no}-${index}`}
+                  className={[
+                    mark.start ? 'is-group-start' : '',
+                    mark.end ? 'is-group-end' : '',
+                    mark.alt ? 'is-group-alt' : '',
+                  ].filter(Boolean).join(' ')}
+                  style={{ '--row-accent': accent }}
+                  onClick={(event) => {
+                    if (hasTextSelection()) return;
+                    if (event.detail > 1) {
+                      clearTimeout(openTimer.current);
+                      return;
+                    }
+                    scheduleOpen(row);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      onRow(row);
+                    }
+                  }}
+                  tabIndex={0}
+                  title={t('table.rowTitle')}
+                >
+                  {(() => {
+                    const key = shelfKeyOf(row);
+                    const onShelf = Boolean(shelfKeys?.has(key) || shelfLocs?.has(key));
+                    return (
+                      <td className="col-check" onClick={(event) => event.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          className="row-check"
+                          checked={picked.has(key)}
+                          onChange={() => onToggleSelect?.(key, row)}
+                          aria-label={t('shelf.pickAria')}
+                          title={onShelf ? t('shelf.onShelf') : t('shelf.pickAria')}
+                        />
+                      </td>
+                    );
+                  })()}
+                  {PO_COLUMNS.map((column) => (
+                    <td
+                      key={column.key}
+                      className={[tierClass(column.tier), alignClass(column.align)]
+                        .filter(Boolean).join(' ')}
+                    >
+                      {renderCell(column, row, t, shelfLocs?.get(shelfKeyOf(row)))}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
+
+            {!firstLoad && rows.length === 0 && !error && (
+              <tr className="is-empty">
+                <td colSpan={visibleCols}>
+                  <div className="table-empty">
+                    <div className="emoji" aria-hidden="true">{shelfMode ? '📦' : '🧺'}</div>
+                    <h4>
+                      {shelfMode
+                        ? t('shelf.emptyTitle')
+                        : (hasFilter ? t('table.emptyFiltered') : t('table.emptyNoData'))}
+                    </h4>
+                    <p>
+                      {shelfMode
+                        ? t('shelf.emptyHint')
+                        : (hasFilter ? t('table.emptyFilteredHint') : t('table.emptyNoDataHint'))}
+                    </p>
+                  </div>
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="table-foot">
+        <div className="foot-info">
+          {t('table.foot', {
+            start: formatNumber(start),
+            end: formatNumber(end),
+            total: formatNumber(total),
+          })}
+          {mode === 'demo' && <span className="foot-mode">{t('table.demoNote')}</span>}
+        </div>
+
+        <div className="foot-right">
+          <select
+            className="mini-select"
+            value={pageSize}
+            onChange={(event) => onPageSize(Number(event.target.value))}
+            aria-label={t('table.pagesAria')}
+          >
+            {[50, 100, 200].map((size) => (
+              <option key={size} value={size}>{t('table.perPage', { n: size })}</option>
+            ))}
+          </select>
+
+          <button type="button" className="page-btn" onClick={() => onPage(1)} disabled={page <= 1} aria-label={t('table.first')}>
+            <ChevronsLeft size={14} />
+          </button>
+          <button type="button" className="page-btn" onClick={() => onPage(page - 1)} disabled={page <= 1} aria-label={t('table.prev')}>
+            <ChevronLeft size={14} />
+          </button>
+          <span className="page-index">{t('table.pageIndex', { page: formatNumber(page), pages: formatNumber(pages) })}</span>
+          <button type="button" className="page-btn" onClick={() => onPage(page + 1)} disabled={page >= pages} aria-label={t('table.next')}>
+            <ChevronRight size={14} />
+          </button>
+          <button type="button" className="page-btn" onClick={() => onPage(pages)} disabled={page >= pages} aria-label={t('table.last')}>
+            <ChevronsRight size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* Thanh thao tác khi đã tick chọn PO: lên kệ / bỏ khỏi kệ một lần cho cả nhóm. */}
+      {pickedCount > 0 && (
+        <div className="shelf-bar" role="region" aria-label={t('shelf.barTitle')}>
+          <span className="shelf-bar-count">{t('shelf.selected', { n: formatNumber(pickedCount) })}</span>
+          <button
+            type="button"
+            className="shelf-btn is-primary"
+            onClick={onShelfAdd}
+            disabled={shelfBusy || !canAdd}
+          >
+            <Plus size={13} />
+            {t('shelf.add')}
+          </button>
+          <button
+            type="button"
+            className="shelf-btn"
+            onClick={onShelfRemove}
+            disabled={shelfBusy || !canRemove}
+          >
+            <Package size={13} />
+            {t('shelf.remove')}
+          </button>
+          <button
+            type="button"
+            className="shelf-bar-x"
+            onClick={onClearSelection}
+            aria-label={t('shelf.clear')}
+            title={t('shelf.clear')}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

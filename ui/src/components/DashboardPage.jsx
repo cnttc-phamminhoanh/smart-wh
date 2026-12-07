@@ -1,0 +1,977 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import {
+  AlertTriangle, ArrowDownToLine, Clock, Package, RefreshCw, Search, Truck, Wallet,
+  Warehouse, X,
+} from 'lucide-react';
+
+import { api } from '../api.js';
+import { useI18n } from '../lib/i18n.jsx';
+import useAutoRefresh from '../lib/useAutoRefresh.js';
+import { formatCompact, formatDate, formatNumber, formatPercent, formatUsd } from '../lib/format.js';
+
+/** Bốn thẻ KPI bấm được để mở bảng chi tiết (dữ liệu mua hàng thật trong ERP). */
+const KPI_DETAIL_IDS = ['stock', 'early', 'aged', 'incoming'];
+
+/** Cột của bảng chi tiết: rộng cố định theo px để tiêu đề luôn nằm gọn 1 dòng,
+    riêng "Tên hàng" co giãn theo chỗ trống. Bảng tự cuộn ngang khi cửa sổ hẹp. */
+const KPI_COLUMNS = [
+  { key: 'customer', label: 'db.kpi.col.customer', width: 76 },
+  { key: 'style', label: 'db.kpi.col.style', width: 62 },
+  { key: 'crd', label: 'db.kpi.col.crd', width: 72, date: true },
+  { key: 'matNo', label: 'db.kpi.col.matNo', width: 96, code: true },
+  { key: 'matName', label: 'db.kpi.col.matName' },
+  { key: 'poNo', label: 'db.kpi.col.poNo', width: 104, code: true, po: true },
+  { key: 'amount', label: 'db.kpi.col.amount', width: 82, num: true, money: true },
+  { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 84, num: true },
+  { key: 'rcvDate', label: 'db.kpi.col.rcvDate', width: 88, date: true },
+  { key: 'pmcDate', label: 'db.kpi.col.pmcDate', width: 72, date: true },
+  { key: 'suDate', label: 'db.kpi.col.suDate', width: 90, date: true },
+  { key: 'failPct', label: 'db.kpi.col.failPct', width: 52, num: true },
+  { key: 'earlyDays', label: 'db.kpi.col.early', width: 62, num: true },
+  { key: 'stockDays', label: 'db.kpi.col.aged', width: 82, num: true },
+];
+
+/** Màu cho từng nhóm mã M1–M6 — cùng tông pastel với phần còn lại của app. */
+const GROUP_COLOR = {
+  M1: '#a78bfa',
+  M2: '#ff7aa8',
+  M3: '#63c5f2',
+  M4: '#35d6b4',
+  M5: '#ffd166',
+  M6: '#8f7cc4',
+};
+
+/**
+ * Màu lát theo năm trong các vòng tròn tồn kho.
+ * Năm mới nhất giữ màu tím trung tính; hàng nằm kho càng lâu (năm cũ hơn) càng chuyển
+ * sang màu cảnh báo: vàng → cam → đỏ. Luôn giữ chỗ cho STOCK_YEAR_SPAN năm gần nhất.
+ */
+const STOCK_YEAR_SPAN = 4;
+/** Bấm vào cả vòng tròn thì lọc sẵn 2 năm gần nhất (mặc định hay xem); muốn 1 năm thì bấm ô số. */
+const CARD_PICK_YEARS = 2;
+const YEAR_COLOR = ['#a78bfa', '#f5c33b', '#ff8a3d', '#ef4d5e'];
+
+/**
+ * Nhóm hàng M1–M6 chính là 2 ký tự đầu của "Mã hàng" (cột Mã & tên hàng):
+ * M1 = vật liệu bắt đầu bằng M1 (vải may quần áo trẻ em) ... M6.
+ * Nhãn tiếng Trung dưới đây chỉ để hiển thị cho dễ đọc, việc lọc dùng đúng tiền tố mã hàng.
+ */
+const GROUP_MAT_TYPE = {
+  M1: '童装布料',
+  M2: '童装辅料',
+  M3: '童装包材',
+  M4: '玩具布料',
+  M5: '玩具辅料',
+  M6: '玩具包材',
+};
+
+const KPI_ICON = {
+  empty: Warehouse,
+  stock: Wallet,
+  early: Truck,
+  aged: Clock,
+  fail: AlertTriangle,
+  incoming: ArrowDownToLine,
+};
+
+const KPI_UNIT = { empty: 'slot', stock: 'usd', early: 'usd', aged: 'usd', fail: 'lot', incoming: 'lot' };
+
+/** Nhãn tháng trong dữ liệu Excel là "Tháng 10" — đổi theo ngôn ngữ đang xem. */
+const toMonthName = (raw, t, lang) => {
+  const digits = String(raw ?? '').match(/\d+/)?.[0];
+  if (!digits) return raw;
+  return lang === 'zh' ? `${digits}月` : `${t('db.month')} ${digits}`;
+};
+
+const DETAIL_COLUMNS = {
+  receipts: [
+    { key: 'style', label: 'db.col.style', width: '11.5%' },
+    { key: 'matType', label: 'db.col.matType', width: '6.5%' },
+    { key: 'matNoName', label: 'db.col.matNoName', width: '16%', merged: true },
+    { key: 'pmcDate', label: 'db.col.pmc', width: '12%', date: true },
+    { key: 'supplyDate', label: 'db.col.supply', width: '12%', date: true },
+    { key: 'rcvDate', label: 'db.col.rcv', width: '12%', date: true },
+    { key: 'po', label: 'db.col.po', width: '11%', po: true },
+    { key: 'gap', label: 'db.col.gap', width: '8%', gap: true, title: 'db.col.gapFull' },
+    { key: 'status', label: 'db.col.status', width: '10.5%', status: true, center: true },
+  ],
+  stock: [
+    { key: 'style', label: 'db.col.style', width: '12%' },
+    { key: 'matLot', label: 'db.col.matLot', width: '13%' },
+    { key: 'matType', label: 'db.col.matType', width: '10%' },
+    { key: 'matNoName', label: 'db.col.matNoName', width: '17%', merged: true },
+    { key: 'poWhDate', label: 'db.col.poWh', width: '17%', date: true },
+    { key: 'days', label: 'db.col.days', width: '15%', num: true },
+    { key: 'qty', label: 'db.col.qty', width: '16%', num: true },
+  ],
+};
+
+/**
+ * Hai bảng chi tiết nằm ngay trên trang dashboard (cuộn xuống dưới các biểu đồ).
+ * Dữ liệu lấy theo từng trang từ /api/dashboard/detail nên mở trang vẫn nhẹ.
+ */
+function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = '' }) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const [term, setTerm] = useState('');
+  const [page, setPage] = useState(1);
+  const [state, setState] = useState({ rows: [], total: 0, pages: 1, totals: {}, loading: true });
+  const periodMonth = month?.key ?? year?.key ?? '';
+  const periodKey = `${periodMonth}|${matGroup}`;
+  const chip = month ?? year;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTerm(query.trim());
+      setPage(1);
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  /* Bấm sang tháng / năm khác thì bảng quay về trang 1. */
+  useEffect(() => {
+    setPage(1);
+  }, [periodKey]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setState((prev) => ({ ...prev, loading: true }));
+    api.dashboardDetail(type, { q: term, page, pageSize: 50, month: periodMonth, matGroup }, controller.signal)
+      .then((result) => setState({
+        rows: result.rows ?? [],
+        total: result.total ?? 0,
+        pages: result.pages ?? 1,
+        totals: result.totals ?? {},
+        loading: false,
+      }))
+      .catch((err) => {
+        if (err.name !== 'AbortError') setState((prev) => ({ ...prev, loading: false }));
+      });
+    return () => controller.abort();
+  }, [type, term, page, periodKey, periodMonth, matGroup]);
+
+  const isStock = type === 'stock';
+  const columns = DETAIL_COLUMNS[type];
+  const totals = state.totals ?? {};
+
+  const renderCell = (row, col) => {
+    const value = row[col.key];
+    if (col.merged) {
+      const code = row.matNo || '–';
+      const name = row.matName || '–';
+      return (
+        <span className="db-cell-stack" title={`${code} — ${name}`}>
+          <b>{code}</b>
+          <small>{name}</small>
+        </span>
+      );
+    }
+    if (col.date) return formatDate(value);
+    if (col.num) return value === null || value === undefined ? '–' : formatNumber(value);
+    if (col.gap) {
+      if (value === null || value === undefined) return '–';
+      const tone = value < 0 ? 'is-early' : (value > 0 ? 'is-late' : '');
+      return <span className={`db-gap ${tone}`}>{value > 0 ? `+${value}` : value}</span>;
+    }
+    if (col.status) {
+      if (!value) return <span className="db-muted">–</span>;
+      const tone = value === 'early' ? 'is-early' : (value === 'late' ? 'is-late' : 'is-ontime');
+      return <span className={`db-pill ${tone}`}>{t(`db.status.${value}`)}</span>;
+    }
+    if (col.po) {
+      return value
+        ? <span className="db-cell-po" title={value}>{value}</span>
+        : <span className="db-muted">–</span>;
+    }
+    if (col.wide) return <span className="db-cell-long" title={value}>{value || '–'}</span>;
+    return <span className="db-cell-long" title={value || ''}>{value || '–'}</span>;
+  };
+
+  return (
+    <section className="db-detail" id={`db-sec-${type}`}>
+      <header className="db-detail-head">
+        <div className="db-detail-title">
+          <h3>{isStock ? t('db.detail.stock') : t('db.detail.receipts')}</h3>
+          {chip && (
+            <button
+              type="button"
+              className="db-month-chip"
+              onClick={month ? onClearMonth : onClearYear}
+              title={month ? t('db.detail.clearMonth') : t('db.detail.clearYear')}
+            >
+              {chip.label}
+              <X size={11} />
+            </button>
+          )}
+        </div>
+        <div className="db-detail-tools">
+          <label className="db-search">
+            <Search size={13} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={isStock ? t('db.detail.searchStock') : t('db.detail.searchReceipts')}
+            />
+          </label>
+        </div>
+      </header>
+
+      <div className="db-detail-body">
+        <table className="db-table" data-kind={type}>
+          <colgroup>
+            {columns.map((col) => <col key={col.key} style={{ width: col.width }} />)}
+          </colgroup>
+          <thead>
+            <tr>
+              {columns.map((col) => (
+                <th key={col.key} className={[col.num || col.gap ? 'is-num' : '', col.center ? 'is-mid' : ''].filter(Boolean).join(' ')} title={t(col.title ?? col.label)}>{t(col.label)}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {state.rows.map((row, index) => (
+              <tr key={`${row.matNo}-${row.matLot ?? row.rcvDate}-${index}`}>
+                {columns.map((col) => (
+                  <td
+                    key={col.key}
+                    className={[
+                      col.num || col.gap ? 'is-num' : '',
+                      col.center ? 'is-mid' : '',
+                      col.key === 'matNo' || col.key === 'style' || col.key === 'matLot' ? 'is-code' : '',
+                    ].filter(Boolean).join(' ')}
+                  >
+                    {renderCell(row, col)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!state.loading && state.rows.length === 0 && <div className="db-empty">{t('db.detail.empty')}</div>}
+      </div>
+
+      <footer className="db-detail-foot">
+        <span className="db-pager">
+          <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1 || state.loading}>‹</button>
+          <em>{page} / {state.pages}</em>
+          <button type="button" onClick={() => setPage((p) => Math.min(state.pages, p + 1))} disabled={page >= state.pages || state.loading}>›</button>
+        </span>
+        <span className="db-count">{t('db.detail.rows', { n: formatNumber(state.total) })}</span>
+        {isStock ? (
+          <>
+            <span>{t('db.detail.totalLots')}: <b>{formatNumber(totals.lots)}</b></span>
+            <span>{t('db.detail.totalQty')}: <b>{formatNumber(Math.round(totals.qty ?? 0))}</b></span>
+            <span>{t('db.detail.daysAvg')}: <b>{formatNumber(totals.daysAvg ?? 0)}</b></span>
+            <span>{t('db.detail.daysMax')}: <b>{formatNumber(totals.daysMax ?? 0)}</b></span>
+          </>
+        ) : (
+          <>
+            <span>{t('db.detail.earlyCount')}: <b>{formatNumber(totals.early)}</b></span>
+            <span>{t('db.detail.lateCount')}: <b>{formatNumber(totals.late)}</b></span>
+            <span>{t('db.detail.gapAvg')}: <b>{formatNumber(totals.gapAvg ?? 0)}</b></span>
+          </>
+        )}
+      </footer>
+    </section>
+  );
+}
+/**
+ * Nhớ kết quả từng trang bảng KPI + gộp các lần gọi trùng nhau.
+ * Nhờ vậy bấm thẻ chỉ gửi đúng 1 request (trước đây React chạy effect 2 lần nên có 1 request bị huỷ),
+ * và mở lại cùng một bảng thì hiện ngay không phải chờ.
+ */
+const KPI_CACHE = new Map();
+const KPI_PENDING = new Map();
+
+function loadKpiDetail(params) {
+  const key = `${params.kind}|${params.q}|${params.page}|${params.pageSize}`;
+  if (KPI_CACHE.has(key)) return Promise.resolve(KPI_CACHE.get(key));
+  if (KPI_PENDING.has(key)) return KPI_PENDING.get(key);
+  const request = api.kpiDetail(params)
+    .then((data) => {
+      if (KPI_CACHE.size > 60) KPI_CACHE.clear();
+      KPI_CACHE.set(key, data);
+      return data;
+    })
+    .finally(() => KPI_PENDING.delete(key));
+  KPI_PENDING.set(key, request);
+  return request;
+}
+
+/**
+ * Bảng chi tiết mở ra khi bấm một thẻ KPI (tồn kho / giao sớm / tồn > 1 tháng / sắp về 1 tuần).
+ * Dữ liệu lấy từ /api/dashboard/kpi/detail (mua hàng thật trong ERP), mỗi trang 50 dòng.
+ */
+function KpiDetailPanel({ kind, onClose }) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const [term, setTerm] = useState('');
+  const [page, setPage] = useState(1);
+  const [state, setState] = useState({ rows: [], total: null, pages: 1, totalAmount: 0, loading: true });
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setTerm(query.trim());
+      setPage(1);
+    }, 280);
+    return () => clearTimeout(timer);
+  }, [query]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [kind]);
+
+  useEffect(() => {
+    let alive = true;
+    setState((prev) => ({ ...prev, loading: true }));
+    loadKpiDetail({ kind, q: term, page, pageSize: 50 })
+      .then((result) => {
+        if (!alive) return;
+        setState({
+          rows: result.rows ?? [],
+          total: result.total ?? 0,
+          pages: result.pages ?? 1,
+          totalAmount: result.totalAmount ?? 0,
+          loading: false,
+        });
+      })
+      .catch(() => {
+        if (alive) setState((prev) => ({ ...prev, loading: false }));
+      });
+    return () => { alive = false; };
+  }, [kind, term, page]);
+
+  /* Lô sắp về chưa có ngày nhập kho: đổi cột đó thành "Dự kiến về", bỏ 2 cột ngày tồn. */
+  const columns = useMemo(() => {
+    if (kind !== 'incoming') return KPI_COLUMNS;
+    return KPI_COLUMNS
+      .filter((col) => col.key !== 'earlyDays' && col.key !== 'stockDays')
+      .map((col) => (col.key === 'rcvDate'
+        ? { ...col, key: 'dueDate', label: 'db.kpi.col.dueDate' }
+        : col));
+  }, [kind]);
+
+  /* Nội dung ô có phân tách màu: tiền đậm, số PO tím, % Fail và số ngày là "nhãn" màu
+     để liếc qua là thấy lô nào đáng chú ý. */
+  const cellNode = (row, col) => {
+    const value = row[col.key];
+    if (col.money) return <b className="db-kpi-amt">{formatUsd(value)}</b>;
+    if (col.date) return value ? formatDate(value) : '–';
+    if (col.key === 'qtyUnit') {
+      const qty = row.qty;
+      if (qty === null || qty === undefined) return <span className="db-kpi-nil">–</span>;
+      return (
+        <>
+          <b className="db-kpi-qty">{formatNumber(qty)}</b>
+          {row.unit ? <i className="db-kpi-unit">{row.unit}</i> : null}
+        </>
+      );
+    }
+    if (col.key === 'failPct') {
+      const pct = Number(value) || 0;
+      if (pct <= 0) return <span className="db-kpi-mute">0%</span>;
+      const tone = pct >= 5 ? 'bad' : 'warn';
+      return <span className="db-kpi-pill" data-tone={tone}>{formatPercent(pct)}</span>;
+    }
+    if (col.key === 'earlyDays') {
+      if (!value) return <span className="db-kpi-nil">–</span>;
+      return <span className="db-kpi-pill" data-tone="early">+{formatNumber(value)}</span>;
+    }
+    if (col.key === 'stockDays') {
+      if (value === null || value === undefined) return <span className="db-kpi-nil">–</span>;
+      /* Chỉ tô màu khi đã tồn lâu, số nhỏ để chữ thường cho đỡ rối mắt */
+      if (value <= 30) return <span className="db-kpi-mute">{formatNumber(value)}</span>;
+      return <span className="db-kpi-pill" data-tone={value > 90 ? 'bad' : 'warn'}>{formatNumber(value)}</span>;
+    }
+    if (col.num) return value === null || value === undefined ? <span className="db-kpi-nil">–</span> : formatNumber(value);
+    if (!value) return <span className="db-kpi-nil">–</span>;
+    return value;
+  };
+
+  /* Phím Esc đóng bảng, quen tay như các hộp thoại khác */
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
+  return createPortal(
+    <div className="po-modal-root" role="dialog" aria-modal="true" aria-label={t(`db.kpi.${kind}`)}>
+      <div className="po-modal-backdrop" onClick={onClose} aria-hidden="true" />
+      <section className="po-modal db-kpi-modal" data-kind={kind}>
+        <header className="db-kpi-head">
+          <h3>{t(`db.kpi.${kind}`)}</h3>
+          <span className="db-kpi-total">
+            {state.total === null ? '…' : formatNumber(state.total)} {t('db.kpi.count')}
+          </span>
+          {state.totalAmount > 0 && (
+            <span className="db-kpi-sum">{formatUsd(state.totalAmount)}</span>
+          )}
+          <label className="db-search">
+            <Search size={13} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('db.kpi.search')}
+            />
+          </label>
+          <button type="button" className="db-kpi-close" onClick={onClose} title={t('db.kpi.close')}>
+            <X size={13} />
+          </button>
+        </header>
+        <div className="db-kpi-body">
+          <table className="db-table db-kpi-table">
+            <colgroup>
+              {columns.map((col) => (
+                <col key={col.key} style={col.width ? { width: `${col.width}px` } : undefined} />
+              ))}
+            </colgroup>
+            <thead>
+              <tr>
+                {columns.map((col) => (
+                  <th key={col.key} className={col.num ? 'is-num' : ''}>{t(col.label)}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {state.loading && state.rows.length === 0
+                ? Array.from({ length: 9 }, (_, index) => (
+                  <tr key={`skeleton-${index}`} className="is-skeleton">
+                    {columns.map((col) => <td key={col.key}><span /></td>)}
+                  </tr>
+                ))
+                : state.rows.map((row, index) => (
+                  <tr key={`${row.poNo}-${row.matNo}-${index}`}>
+                    {columns.map((col) => (
+                      <td
+                        key={col.key}
+                        title={typeof row[col.key] === 'string' ? row[col.key] : undefined}
+                        className={[
+                          col.num ? 'is-num' : '',
+                          col.code ? 'is-code' : '',
+                          col.po ? 'is-po' : '',
+                          col.date ? 'is-date' : '',
+                        ].filter(Boolean).join(' ')}
+                      >
+                        {cellNode(row, col)}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+            </tbody>
+          </table>
+          {!state.loading && state.rows.length === 0 && <div className="db-empty">{t('db.kpi.none')}</div>}        </div>
+        <footer className="db-detail-foot">
+          <span className="db-pager">
+            <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1 || state.loading}>‹</button>
+            <em>{page} / {state.pages}</em>
+            <button type="button" onClick={() => setPage((p) => Math.min(state.pages, p + 1))} disabled={page >= state.pages || state.loading}>›</button>
+          </span>
+        </footer>
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
+export default function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
+  const { t, lang } = useI18n();
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [tick, setTick] = useState(0);
+  /* Tự làm mới ngầm thì không bật lớp "đang tải" để các thẻ không chớp */
+  const silentRef = useRef(false);
+  // Chỗ trống trên thanh tiêu đề (cạnh nút ngôn ngữ) để gắn 2 nút "Dữ liệu Excel" + "Tải lại"
+  const [actionSlot, setActionSlot] = useState(null);
+  useEffect(() => {
+    setActionSlot(document.getElementById('swh-header-slot'));
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const silent = silentRef.current;
+    silentRef.current = false;
+    if (!silent) setLoading(true);
+    setError('');
+    api.dashboard(controller.signal)
+      .then((result) => setData(result))
+      .catch((err) => {
+        if (err.name !== 'AbortError') setError(err.message);
+      })
+      .finally(() => {
+        if (!silent) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [tick, dataMode]);
+
+  const reload = useCallback((silent = false) => {
+    KPI_CACHE.clear();
+    silentRef.current = silent;
+    setTick((value) => value + 1);
+  }, []);
+
+  /* Đổi nguồn dữ liệu (thật ⇄ mẫu) thì bỏ bảng KPI đã nhớ, tránh trộn hai nguồn. */
+  useEffect(() => {
+    KPI_CACHE.clear();
+    setKpiKind('');
+  }, [dataMode]);
+
+  /* Chỉ tự làm mới khi đang mở dashboard; đổi trang qua lại thì dùng lại số đã có. */
+  useAutoRefresh(() => reload(true), { intervalMs: 60000, enabled: active });
+
+  // Thẻ KPI đang mở bảng chi tiết ('' = đóng) + 4 con số KPI lấy từ ERP
+  const [kpiKind, setKpiKind] = useState('');
+  const [kpiSum, setKpiSum] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.kpiSummary(controller.signal)
+      .then((result) => setKpiSum(result))
+      .catch(() => setKpiSum(null));
+    return () => controller.abort();
+  }, [tick, dataMode]);
+
+  // Dải chi tiết dưới biểu đồ, đổi theo cột / vòng tròn đang rê chuột
+  const [barTip, setBarTip] = useState(null);
+  const [pieTip, setPieTip] = useState(null);
+  // Tháng đang bấm ở biểu đồ "PO nhận theo tháng" — bảng Chi tiết nhập hàng chạy theo tháng đó
+  const [monthPick, setMonthPick] = useState(null);
+
+  const monthKeyOf = (item) => {
+    const digits = String(item?.label ?? '').match(/\d+/)?.[0];
+    const n = Number(digits);
+    return n ? `${item.year}-${String(n).padStart(2, '0')}` : '';
+  };
+
+  const pickMonth = (item) => {
+    const key = monthKeyOf(item);
+    if (!key) return;
+    setMonthPick((prev) => (prev?.key === key
+      ? null
+      : { key, label: toMonthName(item.label, t, lang) }));
+  };
+
+  const receipts = data?.monthlyReceipts ?? [];
+  const stockYear = data?.stockByYear ?? [];
+
+  /* ---- biểu đồ 1: PO nhập sớm / tổng PO nhận theo tháng ---- */
+  const receiptMax = useMemo(
+    () => Math.max(1, ...receipts.map((item) => item.total)),
+    [receipts],
+  );
+
+  /* 4 năm gần nhất luôn hiện trên chú thích — năm chưa có hàng vẫn giữ chỗ với màu tương ứng. */
+  const stockYears = useMemo(() => {
+    if (!stockYear.length) return [];
+    const newest = Math.max(...stockYear.map((item) => item.year));
+    return Array.from({ length: STOCK_YEAR_SPAN }, (_, index) => newest - index);
+  }, [stockYear]);
+
+  /* ---- biểu đồ 2: mỗi nhóm mã một vòng tròn, chia lát theo năm ---- */
+  const pieGroups = useMemo(() => {
+    const byGroup = new Map();
+    stockYear.forEach((item) => {
+      const list = byGroup.get(item.group) ?? [];
+      list.push(item);
+      byGroup.set(item.group, list);
+    });
+    const CIRCUM = 2 * Math.PI * 18;
+    return [...byGroup.keys()].sort().map((group) => {
+      const found = byGroup.get(group) ?? [];
+      const rows = stockYears.map((year) => {
+        const hit = found.find((item) => item.year === year);
+        return { year, usd: hit?.usd ?? 0 };
+      });
+      const total = rows.reduce((sum, item) => sum + item.usd, 0);
+      // Chỉ vẽ lát cho năm có số; năm nào chiếm quá ít thì nâng lên mức tối thiểu cho nhìn thấy,
+      // con số thật vẫn hiện nguyên ở phần chú thích bên cạnh.
+      const live = rows
+        .filter((item) => item.usd > 0)
+        .map((item) => ({ ...item, share: total > 0 ? item.usd / total : 0 }));
+      const lifted = live.map((item) => Math.max(item.share, 0.05));
+      const sum = lifted.reduce((a, b) => a + b, 0) || 1;
+      let acc = 0;
+      const arcs = live.map((item, index) => {
+        const part = lifted[index] / sum;
+        const slice = {
+          ...item,
+          sharePct: item.share * 100,
+          arc: part * CIRCUM,
+          offset: acc,
+        };
+        acc += part * CIRCUM;
+        return slice;
+      });
+      return { group, rows, arcs, total };
+    });
+  }, [stockYear, stockYears]);
+
+  // Bộ lọc của bảng Chi tiết tồn kho: nhóm hàng (M1–M6) + các năm.
+  // Bấm cả vòng tròn → nhóm đó, mọi năm trên vòng; bấm 1 ô số → nhóm đó, đúng năm đó.
+  const [yearPick, setYearPick] = useState(null);
+
+  const pickYear = (year, group = '') => {
+    setYearPick((prev) => {
+      if (prev && (prev.group ?? '') === group && prev.years.length === 1 && prev.years[0] === year) {
+        return null;
+      }
+      return group ? { group, years: [year] } : { years: [year] };
+    });
+  };
+
+  const pickGroup = (group, years) => {
+    const next = [...years].sort((a, b) => b - a);
+    setYearPick((prev) => {
+      const same = prev && prev.group === group
+        && prev.years.length === next.length
+        && prev.years.every((year, index) => year === next[index]);
+      return same ? null : { group, years: next };
+    });
+  };
+
+  /* Chỉ khi lọc đúng 1 năm mới tô đậm ô năm đó; lọc cả nhóm thì tô viền cả thẻ. */
+  const soleYear = (year) => Boolean(yearPick?.years.length === 1 && yearPick.years[0] === year);
+
+  const yearIndexOf = (year) => stockYears.indexOf(year);
+
+  const yearLabel = !yearPick
+    ? ''
+    : (yearPick.years.length === 1
+      ? String(yearPick.years[0])
+      : `${yearPick.years[yearPick.years.length - 1]}–${yearPick.years[0]}`);
+
+  const yearFilter = yearPick
+    ? {
+      key: yearPick.years.map(String).join(','),
+      label: yearPick.group ? `${yearPick.group} · ${yearLabel}` : yearLabel,
+    }
+    : null;
+
+  const yearGroup = yearPick?.group ?? '';
+
+  const kpiText = (kpi) => {
+    if (kpi.money) return `$${formatNumber(Math.round(kpi.value))}`;
+    return formatNumber(Math.round(kpi.value));
+  };
+
+  const kpiUnit = (kpi) => {
+    const kind = KPI_UNIT[kpi.id] ?? 'lot';
+    if (kind === 'usd') return 'USD';
+    if (kind === 'slot') return t('db.unit.slot');
+    return t('db.unit.lot');
+  };
+
+  const kpiLabel = (kpi) => {
+    const key = `db.kpi.${kpi.id}`;
+    const text = t(key);
+    return text === key ? kpi.label : text;
+  };
+
+  const noteText = (note) => {
+    if (!note) return '';
+    const clean = note.replace(/\s+([!,.;:])/g, '$1').trim();
+    if (lang === 'vi') return clean;
+    if (clean.includes('kho')) return t('db.note.warehouse');
+    if (clean.includes('thu mua')) return t('db.note.purchase');
+    if (clean.includes('PMC')) return t('db.note.pmc');
+    return t('db.note.sales');
+  };
+
+  /* Rê chuột lên thẻ một chút là tải sẵn trang 1, bấm vào là có dữ liệu ngay.
+     Chờ 220ms để không tải khi chỉ lướt chuột ngang qua. */
+  const hoverTimer = useRef(0);
+  const prefetchKpi = (id) => {
+    if (!KPI_DETAIL_IDS.includes(id)) return;
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => {
+      loadKpiDetail({ kind: id, q: '', page: 1, pageSize: 50 }).catch(() => {});
+    }, 220);
+  };
+  const cancelPrefetch = () => clearTimeout(hoverTimer.current);
+
+  return (
+    <div className="db-page">
+      {active && actionSlot && createPortal(
+        <div className="db-head-actions">
+          <span className="db-tag" title={t('db.sampleHint')}>{t('db.sample')}</span>
+          <button type="button" className="wh-zbtn is-text" onClick={() => reload()} disabled={loading} data-spin={loading}>
+            <RefreshCw size={13} />
+            {t('db.reload')}
+          </button>
+        </div>,
+        actionSlot,
+      )}
+
+      {error && <div className="db-error">{t('db.error')} <span>{error}</span></div>}
+
+      <div className="db-kpis">
+        {(data?.kpis ?? Array.from({ length: 6 }, (_, index) => ({ id: `s${index}` }))).map((kpi) => {
+          const Icon = KPI_ICON[kpi.id] ?? Package;
+          /* Bốn thẻ tiền / số lô: số lấy từ ERP, bấm vào là mở bảng chi tiết ngay dưới. */
+          const liveValue = kpiSum && KPI_DETAIL_IDS.includes(kpi.id) ? kpiSum[kpi.id] : null;
+          const shown = liveValue === null
+            ? kpi
+            : { ...kpi, value: liveValue, money: kpi.id !== 'incoming' };
+          const chips = KPI_DETAIL_IDS.includes(kpi.id) && dataMode !== 'demo';
+          const target = kpi.id === 'empty' ? 'map' : 'receipts';
+          const clickable = Boolean(kpi.label) && (chips || Boolean(target));
+          const click = chips
+            ? () => setKpiKind((prev) => (prev === kpi.id ? '' : kpi.id))
+            : (kpi.id === 'empty'
+              ? onOpenWarehouse
+              : () => document.getElementById(`db-sec-${target}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+          return (
+            <button
+              key={kpi.id}
+              type="button"
+              className="db-kpi"
+              data-tone={kpi.id}
+              data-loading={loading}
+              data-clickable={clickable}
+              data-open={kpiKind === kpi.id ? 'true' : undefined}
+              onClick={clickable ? click : undefined}
+              onMouseEnter={chips ? () => prefetchKpi(kpi.id) : undefined}
+              onMouseLeave={chips ? cancelPrefetch : undefined}
+              onFocus={chips ? () => prefetchKpi(kpi.id) : undefined}
+              title={clickable ? (chips ? t('db.card.openDetail') : t('db.card.openMap')) : undefined}
+            >
+              <span className="db-kpi-top">
+                <span className="db-kpi-label">{kpi.label ? kpiLabel(kpi) : ''}</span>
+                <span className="db-kpi-icon"><Icon size={13} strokeWidth={2.1} /></span>
+              </span>
+              <strong className="db-kpi-value">
+                {kpi.label ? kpiText(shown) : '—'}
+                {kpi.label && <i>{kpiUnit(shown)}</i>}
+              </strong>
+              <span className="db-kpi-note">{kpi.label ? noteText(kpi.note) : ''}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {kpiKind && <KpiDetailPanel kind={kpiKind} onClose={() => setKpiKind('')} />}
+
+      <div className="db-grid is-two">
+        {/* PO nhập sớm / nhập trễ / tổng PO nhận theo tháng */}
+        <section className="db-card">
+          <header className="db-card-head is-row">
+            <h3>{t('db.chart.receipts')}</h3>
+            <div className="db-legend">
+              <span><i style={{ background: '#e6d9f7' }} />{t('db.legend.total')}</span>
+              <span><i style={{ background: '#a78bfa' }} />{t('db.legend.early')}</span>
+              <span><i style={{ background: '#ffb0c6' }} />{t('db.legend.late')}</span>
+            </div>
+          </header>
+          {receipts.length === 0 ? (
+            <div className="db-empty">{t('db.empty')}</div>
+          ) : (
+            <>
+              <div className="db-columns" style={{ '--rows': receipts.length }}>
+                {receipts.map((item) => (
+                  <div
+                    className={`db-col${barTip?.item.label === item.label ? ' is-on' : ''}${barTip && barTip.item.label !== item.label ? ' is-dim' : ''}`}
+                    key={item.label}
+                    data-picked={monthPick?.key && monthPick.key === monthKeyOf(item) ? 'true' : undefined}
+                    style={{ '--fill': Math.max(0.02, item.total / receiptMax) }}
+                    role="button"
+                    tabIndex={0}
+                    title={t('db.chart.pickMonth')}
+                    onMouseEnter={() => setBarTip({ item })}
+                    onMouseLeave={() => setBarTip(null)}
+                    onClick={() => pickMonth(item)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        pickMonth(item);
+                      }
+                    }}
+                  >
+                    <div className="db-col-bars">
+                      <div
+                        className="db-bar is-total"
+                        style={{ height: `${Math.max(2, (item.total / receiptMax) * 100)}%` }}
+                      >
+                        <b>{formatCompact(item.total)}</b>
+                      </div>
+                      <div
+                        className="db-bar is-early"
+                        style={{ height: `${Math.max(2, (item.early / receiptMax) * 100)}%` }}
+                      >
+                        <b>{formatCompact(item.early)}</b>
+                      </div>
+                      <div
+                        className="db-bar is-late"
+                        style={{ height: `${Math.max(2, (item.late / receiptMax) * 100)}%` }}
+                      >
+                        <b>{formatCompact(item.late)}</b>
+                      </div>
+                    </div>
+                    <span className="db-col-label">
+                      {toMonthName(item.label, t, lang)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              <div className="db-strip" data-idle={barTip ? undefined : 'true'}>
+                {barTip && (
+                  <>
+                    <strong>{toMonthName(barTip.item.label, t, lang)}</strong>
+                    <span><i style={{ background: '#e6d9f7' }} />{t('db.legend.total')}<b>{formatNumber(barTip.item.total)}</b></span>
+                    <span>
+                      <i style={{ background: '#a78bfa' }} />{t('db.legend.early')}
+                      <b>{formatNumber(barTip.item.early)}</b>
+                      <em>{Math.round((barTip.item.early / Math.max(barTip.item.total, 1)) * 100)}%</em>
+                    </span>
+                    <span>
+                      <i style={{ background: '#ffb0c6' }} />{t('db.legend.late')}
+                      <b>{formatNumber(barTip.item.late)}</b>
+                      <em>{Math.round((barTip.item.late / Math.max(barTip.item.total, 1)) * 100)}%</em>
+                    </span>
+                    <span>
+                      <i style={{ background: '#8fd3f4' }} />{t('db.status.ontime')}
+                      <b>{formatNumber(barTip.item.ontime ?? 0)}</b>
+                      <em>{Math.round(((barTip.item.ontime ?? 0) / Math.max(barTip.item.total, 1)) * 100)}%</em>
+                    </span>
+                  </>
+                )}
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* Tồn kho theo năm — mỗi nhóm mã một vòng tròn, chia theo năm */}
+        <section className="db-card">
+          <header className="db-card-head is-row">
+            <h3>{t('db.chart.stockYear')}</h3>
+            {stockYears.length > 0 && (
+              <div className="db-legend">
+                {stockYears.map((year, index) => (
+                  <button
+                    key={year}
+                    type="button"
+                    className="db-year-btn"
+                    data-aged={index > 0 ? 'true' : undefined}
+                    data-picked={soleYear(year) ? 'true' : undefined}
+                    title={t('db.chart.pickYear')}
+                    onClick={() => pickYear(year)}
+                  >
+                    <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
+                    {year}
+                  </button>
+                ))}
+              </div>
+            )}
+          </header>
+          {pieGroups.length === 0 ? (
+            <div className="db-empty">{t('db.empty')}</div>
+          ) : (
+            <div className="db-pie-grid">
+              {pieGroups.map((group) => (
+                <div
+                  className={`db-pie-item${pieTip && pieTip.group !== group.group ? ' is-dim' : ''}`}
+                  key={group.group}
+                  role="button"
+                  tabIndex={0}
+                  title={`${group.group} — ${GROUP_MAT_TYPE[group.group] ?? ''} · ${t('db.chart.pickYear')}`}
+                  data-picked={yearPick?.group === group.group ? 'true' : undefined}
+                  onMouseEnter={() => setPieTip({ group: group.group, rows: group.arcs })}
+                  onMouseLeave={() => setPieTip(null)}
+                  onClick={() => pickGroup(group.group, stockYears.slice(0, CARD_PICK_YEARS))}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      pickGroup(group.group, stockYears.slice(0, CARD_PICK_YEARS));
+                    }
+                  }}
+                >
+                  <div className="db-pie">
+                    <svg viewBox="0 0 44 44" className="db-pie-svg" role="img" aria-label={group.group}>
+                      <circle cx="22" cy="22" r="18" fill="none" stroke="#f4effb" strokeWidth="7" />
+                      {group.arcs.map((row) => {
+                        const index = yearIndexOf(row.year);
+                        return (
+                          <circle
+                            key={row.year}
+                            cx="22"
+                            cy="22"
+                            r="18"
+                            fill="none"
+                            stroke={YEAR_COLOR[index % YEAR_COLOR.length]}
+                            strokeWidth={soleYear(row.year) ? 8.5 : 7}
+                            strokeDasharray={group.arcs.length === 1 ? undefined : `${Math.max(row.arc - 0.8, 0.4)} 113.097`}
+                            strokeDashoffset={-row.offset}
+                            transform="rotate(-90 22 22)"
+                          />
+                        );
+                      })}
+                    </svg>
+                    <b>{group.group}</b>
+                    <small>{GROUP_MAT_TYPE[group.group] ?? ''}</small>
+                  </div>
+                  <div className="db-pie-years">
+                    {group.rows.filter((row) => row.usd > 0).map((row) => {
+                      const index = yearIndexOf(row.year);
+                      return (
+                        <button
+                          key={row.year}
+                          type="button"
+                          className="db-year-btn"
+                          data-aged={index > 0 ? 'true' : undefined}
+                          data-picked={soleYear(row.year) ? 'true' : undefined}
+                          title={`${row.year} — ${GROUP_MAT_TYPE[group.group] ?? ''} · ${t('db.chart.pickYear')}`}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            pickYear(row.year, group.group);
+                          }}
+                        >
+                          <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
+                          {formatNumber(Math.round(row.usd))}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="db-strip" data-idle={pieTip ? undefined : 'true'}>
+            {pieTip && (
+              <>
+                <strong>{pieTip.group}</strong>
+                {pieTip.rows.map((row) => {
+                  const index = yearIndexOf(row.year);
+                  return (
+                    <span key={row.year} data-aged={index > 0 ? 'true' : undefined}>
+                      <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
+                      {row.year}
+                      <b>{formatNumber(Math.round(row.usd))}</b>
+                      <em>{row.sharePct.toFixed(1)}%</em>
+                    </span>
+                  );
+                })}
+              </>
+            )}
+          </div>
+        </section>
+      </div>
+
+      <div className="db-tables">
+        <DetailTable type="receipts" month={monthPick} onClearMonth={() => setMonthPick(null)} />
+        <DetailTable
+          type="stock"
+          year={yearFilter}
+          matGroup={yearGroup}
+          onClearYear={() => setYearPick(null)}
+        />
+      </div>
+    </div>
+  );
+}
+
+

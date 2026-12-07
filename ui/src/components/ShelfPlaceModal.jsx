@@ -1,0 +1,908 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, Minus, PackagePlus, Plus, Sparkles, X } from 'lucide-react';
+
+import { api } from '../api.js';
+import DatePicker from './DatePicker.jsx';
+import { useI18n } from '../lib/i18n.jsx';
+import { formatNumber } from '../lib/format.js';
+import { materialsText, warehouseLabel } from '../lib/warehouse.js';
+
+/** Giống trang kho: nhãn dãy nằm bên trái (<= cột này) là làn trái. */
+const LANE_SPLIT = 16;
+
+const shortLoc = (loc) => String(loc ?? '').replace(/^GIF3-/, '');
+const shelfKeyOf = (row) => `${row.po_no}|${row.po_id}|${row.mat_no}`;
+
+/**
+ * Danh sách chọn ô cho từng PO — <select> gốc không style được danh sách xổ xuống,
+ * nên vẽ menu riêng (định vị theo nút, không bị khung cuộn cắt mất).
+ */
+function SlotSelect({ value, options, onChange, ariaLabel, variant = 'field' }) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState(null);
+  const btnRef = useRef(null);
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const el = btnRef.current;
+    if (el) {
+      const r = el.getBoundingClientRect();
+      // Menu luôn đủ rộng để đọc "số ô + mã ô", nút nhỏ cỡ nào cũng vậy.
+      const width = Math.max(r.width, 176);
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+      const up = window.innerHeight - r.bottom < 190 && r.top > 200;
+      setPos({
+        left,
+        width,
+        top: up ? undefined : r.bottom + 4,
+        bottom: up ? window.innerHeight - r.top + 4 : undefined,
+      });
+    }
+    const onDown = (event) => {
+      if (btnRef.current?.contains(event.target)) return;
+      if (menuRef.current?.contains(event.target)) return;
+      setOpen(false);
+    };
+    const close = () => setOpen(false);
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+    };
+  }, [open]);
+
+  const current = options.find((opt) => opt.value === value) ?? options[0];
+  const adding = variant === 'add';
+  return (
+    <>
+      <button
+        type="button"
+        ref={btnRef}
+        className={adding ? 'pk-slotsel is-add' : 'pk-slotsel'}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-label={ariaLabel}
+        title={adding && !options.length ? t('wh.noFreeSlotHint') : ariaLabel}
+        disabled={adding && !options.length}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {adding ? (
+          <>
+            <Plus size={11} />
+            <span>{options.length ? t('wh.addSlotShort') : t('wh.noFreeSlot')}</span>
+          </>
+        ) : (
+          <>
+            <b className="pk-slotsel-no">{current?.no ?? 1}</b>
+            <span className="pk-slotsel-loc">{current?.loc}</span>
+            <ChevronDown size={11} className="pk-slotsel-chev" />
+          </>
+        )}
+      </button>
+      {open && pos && createPortal(
+        <div
+          className="pk-slotmenu"
+          ref={menuRef}
+          role="listbox"
+          aria-label={ariaLabel}
+          style={{
+            left: pos.left, width: pos.width, top: pos.top, bottom: pos.bottom,
+          }}
+        >
+          {options.map((opt) => (
+            <button
+              type="button"
+              role="option"
+              aria-selected={opt.value === value}
+              key={opt.value}
+              className="pk-slotopt"
+              data-active={opt.value === value}
+              onClick={() => {
+                onChange(opt.value);
+                setOpen(false);
+              }}
+            >
+              <b className="pk-slotopt-no">{opt.no}</b>
+              <span className="pk-slotopt-loc">{opt.loc}</span>
+            </button>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+}
+
+/**
+ * Hộp thoại "Lên kệ kho F3" — chọn bằng sơ đồ.
+ * Người quản lý tự ước lượng số ô cần dùng, hệ thống gợi ý ô trống đúng khu nguyên liệu;
+ * bấm vào ô khác trên sơ đồ để đổi nếu thấy gợi ý chưa hợp.
+ */
+export default function ShelfPlaceModal({ items, onClose, onDone }) {
+  const { t, lang } = useI18n();
+  const [data, setData] = useState(null);
+  const [need, setNeed] = useState(items.length || 1);
+  const [picked, setPicked] = useState([]);
+  /** Người dùng đã tự đổi ô chưa (đổi rồi thì bỏ chip "ô hệ thống gợi ý"). */
+  const [touched, setTouched] = useState(false);
+  /** PO thứ mấy → ô nào người dùng tự chỉ định (không có thì xếp tự động). */
+  const [fixedLoc, setFixedLoc] = useState({});
+  /** PO thứ mấy → các ô cộng thêm (một PO có thể cần nhiều ô nếu hàng về nhiều). */
+  const [extraSlots, setExtraSlots] = useState({});
+  /** Dãy kệ người dùng khai báo trong mục tài khoản — gợi ý sẽ ưu tiên các dãy này. */
+  const [myRacks, setMyRacks] = useState([]);
+  const [openRacks, setOpenRacks] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  /* Ngay len ke thuc te: mac dinh hom nay; doi sang ngay khac neu o ke duoc giu truoc. */
+  const [placedOn, setPlacedOn] = useState(() => {
+    const now = new Date();
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+    return local.toISOString().slice(0, 10);
+  });
+  const [ready, setReady] = useState(false);
+  const [boot, setBoot] = useState(false);
+  /**
+   * Ô đang chọn nháy cùng một nhịp: mỗi lần danh sách ô thay đổi thì cho tất cả
+   * ô khởi động lại animation trong cùng một khung hình, nên không bị lệch pha.
+   */
+  const mapRef = useRef(null);
+
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    // Lấy sơ đồ kho và cấu hình "dãy kệ tôi quản lý" cùng lúc, để lần gợi ý đầu tiên đã tính đến cấu hình.
+    Promise.all([
+      api.warehouseF3(controller.signal),
+      api.myRacks(controller.signal).catch(() => ({ racks: [] })),
+    ])
+      .then(([f3, mine]) => {
+        if (!alive) return;
+        setMyRacks(mine?.racks ?? []);
+        setData(f3);
+        setBoot(true);
+      })
+      .catch((err) => {
+        if (!alive || err.name === 'AbortError') return;
+        setError(err.message);
+      });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  const slots = data?.slots ?? {};
+  /* Bản SQL chưa chạy script 14 thì chưa lưu được ngày lên kệ — khoá ô chọn ngày lại. */
+  const dateReady = data?.dateReady !== false;
+  const map = data?.layout?.map ?? null;
+  const cells = useMemo(() => map?.cells ?? [], [map]);
+  const racks = useMemo(() => map?.racks ?? [], [map]);
+  const zones = data?.layout?.zones ?? [];
+
+  /** Ô của từng dãy, xếp theo tầng rồi theo số ô. */
+  const byRack = useMemo(() => {
+    const bag = new Map();
+    cells.forEach((cell) => {
+      const list = bag.get(cell.rack);
+      if (list) list.push(cell);
+      else bag.set(cell.rack, [cell]);
+    });
+    bag.forEach((list) => list.sort((a, b) => (a.layer - b.layer) || (a.slot - b.slot)));
+    return bag;
+  }, [cells]);
+
+  const freeCount = useMemo(
+    () => cells.reduce((total, cell) => ((slots[cell.loc]?.length ?? 0) ? total : total + 1), 0),
+    [cells, slots],
+  );
+
+  /** Để tra vị trí ô trên sơ đồ (hàng r, cột c) khi cần sắp thứ tự ô. */
+  const cellAt = useMemo(() => {
+    const bag = new Map();
+    cells.forEach((cell) => bag.set(cell.loc, cell));
+    return bag;
+  }, [cells]);
+
+  /**
+   * Thứ tự ô theo số kệ in trên ô: kệ D14-1-1 là #1, rồi D14-1-2, D14-1-3...
+   * (không theo thứ tự bấm, nên bỏ chọn rồi chọn lại thì số thứ tự không bị đảo).
+   */
+  const sortPicked = (list) => list.slice().sort((a, b) => {
+    const one = cellAt.get(a);
+    const two = cellAt.get(b);
+    if (!one || !two) return 0;
+    return (one.r - two.r) || (one.slot - two.slot);
+  });
+
+  /** Khu nào khớp tên nguyên liệu nhất thì gợi ý trước. */
+  const zoneOrder = useMemo(() => {
+    const text = items.map((row) => String(row.mat_name ?? '')).join(' ').toLowerCase();
+    let hint = 'D';
+    if (/\bfr\b|fire|chịu lửa|阻燃/.test(text)) hint = 'C';
+    else if (/\bbo\b|rib|gân|罗纹|螺纹/.test(text)) hint = 'B';
+    else if (/vải|fabric|thun|布|面料/.test(text)) hint = 'A';
+    const all = [];
+    racks.forEach((rack) => {
+      if (!all.includes(rack.zone)) all.push(rack.zone);
+    });
+    const order = all.filter((zone) => zone !== 'G');
+    if (all.includes('G')) order.push('G');
+    const first = order.includes(hint) ? hint : (order[0] ?? hint);
+    return [first, ...order.filter((zone) => zone !== first)];
+  }, [items, racks]);
+
+  /** Dãy nào đang để đúng mã hàng này thì ưu tiên dồn vào đó. */
+  const rackScore = useMemo(() => {
+    const mine = new Set(items.map((row) => String(row.mat_no ?? '')));
+    const score = new Map();
+    byRack.forEach((list, code) => {
+      const hit = list.some((cell) => (slots[cell.loc] ?? []).some((entry) => mine.has(String(entry.mat_no ?? ''))));
+      if (hit) score.set(code, 1);
+    });
+    return score;
+  }, [byRack, slots, items]);
+
+  /** Gợi ý n ô trống: ưu tiên dãy kệ người dùng khai báo, rồi đúng khu, dồn ô liền nhau. */
+  const suggest = (n, exclude) => {
+    if (!cells.length || n <= 0) return [];
+    const ordered = [];
+    const push = (rack) => {
+      if (rack && !ordered.includes(rack)) ordered.push(rack);
+    };
+    // Dãy mình quản lý đứng trước, đúng thứ tự đã chọn trong mục tài khoản.
+    myRacks.forEach((code) => push(racks.find((rack) => rack.code === code)));
+    zoneOrder.forEach((zone) => {
+      const list = racks.filter((rack) => rack.zone === zone)
+        .sort((a, b) => ((rackScore.get(b.code) ?? 0) - (rackScore.get(a.code) ?? 0)) || (a.label.r - b.label.r));
+      list.forEach(push);
+    });
+    racks.forEach(push);
+
+    const out = [];
+    for (const rack of ordered) {
+      const own = byRack.get(rack.code) ?? [];
+      for (const cell of own) {
+        if ((slots[cell.loc] ?? []).length) continue;
+        if (exclude && exclude.has(cell.loc)) continue;
+        out.push(cell.loc);
+        if (out.length >= n) return sortPicked(out);
+      }
+    }
+    return sortPicked(out);
+  };
+
+  // Có dữ liệu + cấu hình dãy kệ lần đầu → gợi ý ngay theo số PO đang chọn.
+  useEffect(() => {
+    if (ready || !boot || !cells.length) return;
+    const first = Math.max(1, Math.min(need, freeCount || need));
+    const list = suggest(first);
+    setPicked(list);
+    setNeed(first);
+    setOpenRacks(new Set(pickedOf(list)));
+    setReady(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boot, cells.length, ready]);
+
+  /** Dãy chứa các ô đang chọn. */
+  function pickedOf(list) {
+    const set = new Set();
+    list.forEach((loc) => {
+      const cell = cells.find((item) => item.loc === loc);
+      if (cell) set.add(cell.rack);
+    });
+    return set;
+  }
+
+  // Ô vừa chọn nằm ở dãy nào thì mở dãy đó ra cho thấy.
+  useEffect(() => {
+    if (!picked.length) return;
+    setOpenRacks((current) => {
+      const next = new Set(current);
+      picked.forEach((loc) => {
+        const cell = cells.find((item) => item.loc === loc);
+        if (cell) next.add(cell.rack);
+      });
+      return next.size === current.size ? current : next;
+    });
+  }, [picked, cells]);
+
+  /**
+   * Tăng/giảm "số ô kệ cần dùng" mà KHÔNG làm mất các ô đã đặt tay:
+   * - tăng: giữ nguyên ô đang chọn, chỉ thêm ô trống mới vào cuối;
+   * - giảm: bỏ những ô cuối, ưu tiên bỏ ô không gán cho PO nào.
+   */
+  const changeNeed = (value) => {
+    const total = Math.max(0, Math.min(value, freeCount || value));
+    const current = picked;
+    if (total === current.length) {
+      setNeed(total);
+      return;
+    }
+    let next;
+    if (total > current.length) {
+      const more = suggest(total - current.length, new Set(current));
+      next = sortPicked([...current, ...more]);
+    } else {
+      const used = new Set(Object.values(fixedLoc));
+      Object.values(extraSlots).forEach((list) => list.forEach((loc) => used.add(loc)));
+      const drop = new Set();
+      for (let i = current.length - 1; i >= 0 && current.length - drop.size > total; i -= 1) {
+        if (!used.has(current[i])) drop.add(current[i]);
+      }
+      for (let i = current.length - 1; i >= 0 && current.length - drop.size > total; i -= 1) {
+        drop.add(current[i]);
+      }
+      next = current.filter((loc) => !drop.has(loc));
+    }
+    setNeed(next.length);
+    setPicked(next);
+    const keep = new Set(next);
+    // Chỉ dọn các chỉ định trỏ tới ô vừa bị bỏ, giữ nguyên phần còn lại.
+    setFixedLoc((bag) => {
+      const copy = {};
+      Object.entries(bag).forEach(([key, loc]) => { if (keep.has(loc)) copy[key] = loc; });
+      return copy;
+    });
+    setExtraSlots((bag) => {
+      const copy = {};
+      Object.entries(bag).forEach(([key, list]) => {
+        const left = list.filter((loc) => keep.has(loc));
+        if (left.length) copy[key] = left;
+      });
+      return copy;
+    });
+    setOpenRacks((opens) => new Set([...opens, ...pickedOf(next)]));
+    setError('');
+  };
+
+  /** Nút "Gợi ý lại": bỏ hết chỉ định tay và lấy bộ ô mới. */
+  const resuggest = () => {
+    const total = Math.max(1, need || items.length || 1);
+    const next = suggest(total);
+    if (!next.length) return;
+    setPicked(next);
+    setNeed(next.length);
+    setFixedLoc({});
+    setExtraSlots({});
+    setOpenRacks((opens) => new Set([...opens, ...pickedOf(next)]));
+    setTouched(false);
+    setError('');
+  };
+
+  const toggleRack = (code) => {
+    setOpenRacks((current) => {
+      const next = new Set(current);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  };
+
+  const toggleSlot = (loc) => {
+    if (busy) return;
+    if ((slots[loc] ?? []).length) {
+      setError(t('wh.slotTaken'));
+      return;
+    }
+    setError('');
+    setTouched(true);
+    if (picked.includes(loc)) {
+      const next = picked.filter((item) => item !== loc);
+      setPicked(next);
+      // Ô bị bỏ thì cũng bỏ khỏi danh sách ô cộng thêm của các PO.
+      setExtraSlots((current) => {
+        const copy = {};
+        Object.entries(current).forEach(([key, list]) => {
+          const kept = list.filter((item) => item !== loc);
+          if (kept.length) copy[key] = kept;
+        });
+        return copy;
+      });
+      // Bỏ ô thì số ô cần dùng giảm theo, bỏ hết thì về 0.
+      setNeed(next.length);
+      return;
+    }
+    // Ô mới bấm thêm thì xếp vào cuối danh sách, để số thứ tự các ô cũ không nhảy.
+    const next = [...picked, loc];
+    setPicked(next);
+    setNeed(next.length);
+  };
+
+  useEffect(() => {
+    const el = mapRef.current;
+    if (!el) return undefined;
+    el.dataset.sync = 'off';
+    let second = 0;
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => { delete el.dataset.sync; });
+    });
+    return () => { cancelAnimationFrame(first); cancelAnimationFrame(second); };
+  }, [picked]);
+
+  /**
+   * PO thứ i nằm ở ô thứ mấy.
+   * Mặc định: xếp lần lượt, thiếu ô thì dồn vào ô cuối; người dùng chỉ định tay thì theo chỉ định.
+   */
+  const assignment = useMemo(() => {
+    if (!picked.length) return items.map(() => -1);
+    return items.map((_, index) => {
+      const fixed = fixedLoc[index];
+      if (fixed) {
+        const at = picked.indexOf(fixed);
+        if (at >= 0) return at;
+      }
+      return Math.min(index, picked.length - 1);
+    });
+  }, [items, picked, fixedLoc]);
+
+  /** Mỗi PO dùng những ô nào: ô chính (dropdown) + các ô cộng thêm. */
+  const locLists = useMemo(() => items.map((_, index) => {
+    const base = assignment[index];
+    const baseLoc = base >= 0 ? picked[base] : null;
+    const list = baseLoc ? [baseLoc] : [];
+    (extraSlots[index] ?? []).forEach((loc) => {
+      if (picked.includes(loc) && !list.includes(loc)) list.push(loc);
+    });
+    return list;
+  }), [items, assignment, picked, extraSlots]);
+
+  const perSlot = useMemo(() => {
+    const bag = new Map();
+    locLists.forEach((list, index) => {
+      list.forEach((loc) => {
+        if (!bag.has(loc)) bag.set(loc, []);
+        bag.get(loc).push(index + 1);
+      });
+    });
+    return bag;
+  }, [locLists]);
+
+  /** Ô đã chọn nhưng chưa PO nào dùng, và ô đông PO nhất. */
+  const slotStats = useMemo(() => {
+    let used = 0;
+    let fullest = 0;
+    picked.forEach((loc) => {
+      const count = (perSlot.get(loc) ?? []).length;
+      if (count) used += 1;
+      fullest = Math.max(fullest, count);
+    });
+    return { used, fullest, spare: picked.length - used };
+  }, [picked, perSlot]);
+
+  /** Ô đang bị nhiều PO dùng chung — ghi rõ ngay dưới sơ đồ để không phải đoán. */
+  const shareLines = picked
+    .map((loc, slotIndex) => ({ loc, no: slotIndex + 1, count: (perSlot.get(loc) ?? []).length }))
+    .filter((item) => item.count > 1);
+
+  /** PO nào đang nằm sẵn ở (những) ô nào — để dọn ô cũ khi chuyển sang ô mới. */
+  const oldLocsOf = useMemo(() => {
+    const index = new Map();
+    Object.entries(slots).forEach(([loc, list]) => {
+      list.forEach((entry) => {
+        if (!index.has(entry.key)) index.set(entry.key, []);
+        const arr = index.get(entry.key);
+        if (!arr.includes(loc)) arr.push(loc);
+      });
+    });
+    return index;
+  }, [slots]);
+
+  const submit = async () => {
+    if (!picked.length || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const groups = new Map();
+      items.forEach((row, index) => {
+        locLists[index].forEach((loc) => {
+          if (!groups.has(loc)) groups.set(loc, []);
+          groups.get(loc).push({
+            key: shelfKeyOf(row),
+            po_no: row.po_no,
+            po_id: row.po_id,
+            mat_no: row.mat_no,
+            mat_name: row.mat_name,
+            qty: row.po_qty,
+            unit: row.unit,
+          });
+        });
+      });
+      let added = 0;
+      const locs = [...groups.keys()];
+      // PO đang nằm ở ô khác thì bỏ khỏi các ô cũ trước, tránh bị trùng ở hai chỗ.
+      for (let index = 0; index < items.length; index += 1) {
+        const key = shelfKeyOf(items[index]);
+        const keep = locLists[index];
+        for (const from of oldLocsOf.get(key) ?? []) {
+          if (!keep.includes(from)) await api.removeFromShelfSlot(from, [key]);
+        }
+      }
+      for (const loc of locs) {
+        const result = await api.placeOnShelf(loc, groups.get(loc), placedOn);
+        added += result?.added ?? groups.get(loc).length;
+      }
+      onDone({ added, loc: locs.map(shortLoc).join(', '), locs });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderRack = (rack) => {
+    const own = byRack.get(rack.code) ?? [];
+    const isOpen = openRacks.has(rack.code);
+    const used = own.filter((cell) => (slots[cell.loc]?.length ?? 0) > 0).length;
+    const layers = [...new Set(own.map((cell) => cell.layer))].sort((a, b) => a - b);
+    const perLayer = layers.reduce((max, layer) => Math.max(max, own.filter((cell) => cell.layer === layer).length), 1);
+    const pickedHere = own.filter((cell) => picked.includes(cell.loc)).length;
+    /** Làn phải (C, D1→D14) đánh số ô từ phải sang trái như ngoài kho. */
+    const rtl = rack.label.c > LANE_SPLIT;
+    return (
+      <section key={rack.code} className="wp-rack" data-zone={rack.zone} data-open={isOpen} data-hot={pickedHere > 0}>
+        <button type="button" className="wp-rack-head" data-rtl={rtl} aria-expanded={isOpen} onClick={() => toggleRack(rack.code)} title={materialsText(rack, lang)}>
+          <span className="wp-bar" />
+          <b className="wp-code">{rack.code}</b>
+          <span className="wp-meta">{own.length - used} {t('wh.free')}</span>
+          <span className="wp-track" aria-hidden="true"><i style={{ width: `${own.length ? Math.round((used / own.length) * 100) : 0}%` }} /></span>
+          <span className="wp-count" data-full={used === own.length && used > 0}>{used}/{own.length}</span>
+          <ChevronDown size={13} className="wp-chev" />
+        </button>
+
+        {isOpen && (
+          <div className="wp-rack-body">
+            {layers.map((layer) => (
+              <div className="wp-row" key={layer} data-rtl={rtl}>
+                <span className="wp-lv">{t('wh.layerShort', { n: layer })}</span>
+                <div className="wp-slots" style={{ '--n': perLayer }}>
+                  {own.filter((cell) => cell.layer === layer).slice().sort((a, b) => (
+                    rtl ? b.slot - a.slot : a.slot - b.slot
+                  )).map((cell) => {
+                    const bag = slots[cell.loc] ?? [];
+                    const index = picked.indexOf(cell.loc);
+                    const holders = perSlot.get(cell.loc) ?? [];
+                    return (
+                      <button
+                        key={cell.loc}
+                        type="button"
+                        className="wp-slot"
+                        data-used={bag.length > 0}
+                        data-pick={index >= 0}
+                        data-spare={index >= 0 && !holders.length}
+                        data-share={holders.length > 1}
+                        data-pos={holders.length}
+                        title={index >= 0
+                          ? `${cell.loc} · ${t('wh.slotWord')} #${index + 1}${holders.length ? ` · ${holders.length} PO: ${items.filter((_, i) => holders.includes(i + 1)).map((row) => row.po_no).join(', ')}` : ''}`
+                          : (bag.length
+                            ? `${cell.loc} · ${bag.map((entry) => entry.po_no).join(', ')}`
+                            : `${cell.loc} · ${t('wh.free')}`)}
+                        onClick={() => toggleSlot(cell.loc)}
+                      >
+                        {index >= 0 ? (
+                          <>
+                            <b className="wp-slot-ord">{index + 1}</b>
+                            <span className="wp-slot-pos">
+                              {(holders.length > 3
+                                ? [holders.slice(0, Math.ceil(holders.length / 2)), holders.slice(Math.ceil(holders.length / 2))]
+                                : [holders]
+                              ).map((group, row) => (
+                                <span key={row}>{group.length ? group.join('-') : '–'}</span>
+                              ))}
+                            </span>
+                          </>
+                        ) : cell.slot}
+                        {index < 0 && bag.length > 0 && <i>{bag.length}</i>}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+            <div className="wp-rack-foot">
+              {materialsText(rack, lang)}
+            </div>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  /* Ngay da chon nam sau hom nay = o ke chi la giu truoc cho lo hang chua ve. */
+  const isFuture = (() => {
+    const now = new Date();
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
+    return placedOn > local.toISOString().slice(0, 10);
+  })();
+
+  const lane = (rack) => (rack.label.c <= LANE_SPLIT ? 'left' : 'right');
+  // Khu G (kệ sắt dự phòng) nằm luôn trong làn theo đúng cột của nó, dùng chung kiểu thẻ + đường nối.
+  const gLeft = racks.filter((rack) => rack.zone === 'G' && lane(rack) === 'left')
+    .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  const gRight = racks.filter((rack) => rack.zone === 'G' && lane(rack) === 'right')
+    .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
+  const left = [
+    ...racks.filter((rack) => rack.zone !== 'G' && lane(rack) === 'left').sort((a, b) => a.label.r - b.label.r),
+    ...gLeft,
+  ];
+  const right = [
+    ...racks.filter((rack) => rack.zone !== 'G' && lane(rack) === 'right').sort((a, b) => a.label.r - b.label.r),
+    ...gRight,
+  ];
+
+  const zoneLabel = (code) => {
+    const zone = zones.find((item) => item.code === code);
+    return zone ? warehouseLabel(zone, lang) : code;
+  };
+
+  /**
+   * Nhãn khu: làn trái đọc "A Khu vải thường" (mã trước, giống file Excel),
+   * làn phải soi gương nên đọc "Khu vải FR C" (tên trước, mã sát mép phải).
+   */
+  const renderLane = (list, side) => {
+    const out = [];
+    let lastZone = '';
+    const mirrored = side === 'right';
+    list.forEach((rack) => {
+      if (rack.zone !== lastZone) {
+        lastZone = rack.zone;
+        out.push(
+          <div className="wp-group" key={`group-${rack.zone}`} data-zone={rack.zone} data-mirror={mirrored}>
+            {mirrored ? (
+              <>
+                <span>{zoneLabel(rack.zone)}</span>
+                <b>{rack.zone}</b>
+              </>
+            ) : (
+              <>
+                <b>{rack.zone}</b>
+                <span>{zoneLabel(rack.zone)}</span>
+              </>
+            )}
+          </div>,
+        );
+      }
+      out.push(renderRack(rack));
+    });
+    return out;
+  };
+
+  return (
+    <div className="po-modal-root" role="presentation">
+      <div className="po-modal-backdrop" onClick={onClose} />
+      <div className="place-modal is-wide" role="dialog" aria-modal="true" aria-label={t('wh.title')}>
+        <div className="group-head">
+          <div>
+            <h2>{t('wh.title')}</h2>
+          </div>
+          <button type="button" className="btn-icon" onClick={onClose} aria-label={t('wh.cancel')} title={t('wh.cancel')}>
+            <X size={16} />
+          </button>
+        </div>
+
+        <div className="pk-top">
+          <div className="pk-need">
+            <span className="pk-need-label">{t('wh.needSlots')}</span>
+            <div className="pk-stepper">
+              <button type="button" onClick={() => changeNeed(need - 1)} disabled={need <= 0} aria-label="-">
+                <Minus size={13} />
+              </button>
+              <b>{need}</b>
+              <button type="button" onClick={() => changeNeed(need + 1)} disabled={need >= freeCount} aria-label="+">
+                <Plus size={13} />
+              </button>
+            </div>
+            <span className="pk-sep" aria-hidden="true" />
+            <DatePicker
+              value={placedOn}
+              onChange={setPlacedOn}
+              label={t('wh.placeDate')}
+              hint={t('wh.placeDateHint')}
+              offHint={t('wh.placeDateOff')}
+              locked={!dateReady}
+              lockedText={t('wh.placeDateLocked')}
+              reservedText={t('wh.reserved')}
+            />
+          </div>
+          <div className="pk-top-right">
+            <button type="button" className="btn btn-ghost pk-again" onClick={resuggest}>
+              <Sparkles size={13} />
+              {t('wh.suggestAgain')}
+            </button>
+            <span className="pk-free">{t('wh.freeLeft', { n: formatNumber(freeCount) })}</span>
+          </div>
+        </div>
+
+        <div className="pk-body">
+          <aside className="pk-side">
+            <div className="pk-picked-block">
+              <div className="pk-picked-head">{t('wh.pickedSlots', { n: picked.length })}</div>
+              <div className="pk-chips">
+                {picked.map((loc, index) => (
+                  <span className="pk-chip" key={loc}>
+                    <b>{index + 1}</b>
+                    {shortLoc(loc)}
+                    <button type="button" onClick={() => toggleSlot(loc)} aria-label={t('wh.remove')} title={t('wh.remove')}>
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+                {!picked.length && <span className="pk-empty">{t('wh.noSlot')}</span>}
+              </div>
+              {picked.length > 0 && !touched && (
+                <span className="pk-auto-note">
+                  <i aria-hidden="true" />
+                  {t('wh.autoNote')}
+                </span>
+              )}
+            </div>
+
+            <div className="pk-side-head">{t('wh.picked', { n: items.length })}</div>
+            <div className="pk-side-list">
+              {items.map((row, index) => {
+                const at = assignment[index];
+                const locs = locLists[index];
+                const oldList = oldLocsOf.get(shelfKeyOf(row)) ?? [];
+                const oldLoc = oldList[0];
+                const moved = oldList.some((loc) => !locs.includes(loc));
+                const added = locs.slice(1);
+                const freeChoices = picked
+                  .map((item, slotIndex) => ({
+                    value: slotIndex, no: slotIndex + 1, loc: shortLoc(item), raw: item,
+                  }))
+                  .filter((opt) => !locs.includes(opt.raw));
+                return (
+                  <div
+                    className="pk-po"
+                    key={`${row.po_no}-${row.po_id}-${row.mat_no}`}
+                    data-no={index + 1}
+                    data-move={Boolean(moved)}
+                  >
+                    <div className="pk-po-top">
+                      <b>{row.po_no}</b>
+                      {locs.length > 0 && (
+                        <span className="pk-po-loc">
+                          {locs.length > 1
+                            ? `${locs.length} ${t('wh.slotWord')}`
+                            : `#${picked.indexOf(locs[0]) + 1} · ${shortLoc(locs[0])}`}
+                        </span>
+                      )}
+                    </div>
+                    <span className="pk-po-mat">{row.mat_no}</span>
+                    <span className="pk-po-name">{row.mat_name}</span>
+                    {picked.length > 0 && (
+                      <div className="pk-po-slot">
+                        <span>{t('wh.slotFor')}</span>
+                        <SlotSelect
+                          value={at}
+                          ariaLabel={t('wh.slotFor')}
+                          options={picked.map((item, slotIndex) => ({
+                            value: slotIndex,
+                            no: slotIndex + 1,
+                            loc: shortLoc(item),
+                          }))}
+                          onChange={(slotIndex) => {
+                            const next = picked[slotIndex];
+                            setTouched(true);
+                            setFixedLoc((current) => {
+                              const copy = { ...current };
+                              if (next) copy[index] = next;
+                              else delete copy[index];
+                              return copy;
+                            });
+                          }}
+                        />
+                      </div>
+                    )}
+                    {picked.length > 0 && (
+                      <div className="pk-po-more">
+                        {added.map((extra) => (
+                        <span className="pk-po-chip" key={extra}>
+                          #{picked.indexOf(extra) + 1} · {shortLoc(extra)}
+                          <button
+                            type="button"
+                            aria-label={t('wh.remove')}
+                            onClick={() => {
+                              setTouched(true);
+                              setExtraSlots((current) => {
+                                const kept = (current[index] ?? []).filter((item) => item !== extra);
+                                const copy = { ...current };
+                                if (kept.length) copy[index] = kept;
+                                else delete copy[index];
+                                return copy;
+                              });
+                            }}
+                          >
+                            <X size={9} />
+                          </button>
+                        </span>
+                      ))}
+                      <SlotSelect
+                        variant="add"
+                        value={-1}
+                        ariaLabel={t('wh.addSlot')}
+                        options={freeChoices}
+                        onChange={(slotIndex) => {
+                          const extra = picked[slotIndex];
+                          if (!extra) return;
+                          setTouched(true);
+                          setExtraSlots((current) => {
+                            const list = current[index] ?? [];
+                            if (list.includes(extra)) return current;
+                            return { ...current, [index]: [...list, extra] };
+                          });
+                        }}
+                      />
+                      </div>
+                    )}
+                    {moved && oldLoc && (
+                      <span className="pk-po-old">{t('wh.willMove', { loc: shortLoc(oldLoc) })}</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </aside>
+
+          <div className="pk-map" ref={mapRef}>
+            {shareLines.length > 0 && (
+              <div className="pk-map-share">
+                {shareLines.map((item) => (
+                  <span className="pk-map-share-item" key={item.loc}>
+                    <b>{item.no}</b>
+                    {shortLoc(item.loc)} · {t('wh.shareLine', { n: item.count })}
+                  </span>
+                ))}
+              </div>
+            )}
+            {!map && <div className="wh-empty">{t('wh.loading')}</div>}
+            {map && (
+              <div className="wp-lanes">
+                <div className="wp-lane">
+                  <div className="wp-lane-list">{renderLane(left, 'left')}</div>
+                </div>
+                <div className="wp-aisle" aria-hidden="true"><span /></div>
+                <div className="wp-lane" data-side="right">
+                  <div className="wp-lane-list">{renderLane(right, 'right')}</div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="place-foot">
+          <div className="place-foot-btns">
+            {slotStats.fullest > 1 && (
+              <em className="pk-warn">
+                {t('wh.sharedSlots', { n: items.length, m: slotStats.used, k: slotStats.fullest })}
+              </em>
+            )}
+            {slotStats.spare > 0 && (
+              <em className="pk-note">{t('wh.spareSlots', { n: slotStats.spare })}</em>
+            )}
+            {error && <em className="pk-error">{error}</em>}
+            <button type="button" className="btn btn-ghost" onClick={onClose}>{t('wh.cancel')}</button>
+            <button type="button" className="btn btn-primary" onClick={submit} disabled={!picked.length || busy}>
+              <PackagePlus size={14} />
+              {busy ? t('wh.saving') : t('wh.confirm')}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
