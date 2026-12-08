@@ -2,6 +2,18 @@
   "10260": {
     "shelf": [
       {
+        "key": "POGI261112008|1|M11101H00003",
+        "at": "2026-12-08T01:40:52.717Z",
+        "row": {
+          "key": "POGI261112008|1|M11101H00003",
+          "po_no": "POGI261112008",
+          "po_id": 1,
+          "mat_no": "M11101H00003",
+          "mat_name": "SNP Terry TE10480 Regular Finish JOY-F27-ALL-NFA1081A-82C18P245G-64inch cuttable width PRINT ON JERSEY SIDE (FLAT SIDE)",
+          "qty": 8311
+        }
+      },
+      {
         "key": "POGI261106007|1|M11101H00002",
         "at": "2026-12-07T08:16:21.309Z",
         "row": {
@@ -62,7 +74,7 @@
         }
       }
     ],
-    "updatedAt": "2026-12-07T08:16:21.311Z"
+    "updatedAt": "2026-12-08T01:40:52.719Z"
   },
   "demo": {
     "groups": [],
