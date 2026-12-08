@@ -10,3 +10,4 @@ WH PO List.xlsx
 货架编码及分类摆放.xlsx
 api/sql/
 deploy/DEPLOY.md
+deploy/nginx-smart-wh.conf
