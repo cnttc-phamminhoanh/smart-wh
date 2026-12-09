@@ -228,12 +228,20 @@ export const getKpiDetail = async ({ kind = 'stock', q = '', page = 1, pageSize 
   const pageRows = filtered.slice(offset, offset + size);
   if (wanted === 'early' || wanted === 'incoming') await fillNames(pageRows);
 
+  /* Bỏ 2 khoá chỉ dùng để tính toán nội bộ khỏi dữ liệu gửi ra giao diện. */
+  const stripRow = (row) => {
+    const copy = { ...row };
+    delete copy.amountRaw;
+    delete copy.aged;
+    return copy;
+  };
+
   return {
     kind: wanted,
     total,
     pages,
     page: current,
     totalAmount,
-    rows: pageRows.map(({ amountRaw, aged, ...rest }) => rest),
+    rows: pageRows.map(stripRow),
   };
 };

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 
 import { api } from './api.js';
 import LoginPage from './components/LoginPage.jsx';
@@ -23,10 +23,10 @@ function BootScreen() {
 export default function App() {
   const { setPrimaryLang, clearPrimaryLang } = useI18n();
   /* Áp ngôn ngữ chính của tài khoản; chưa đặt thì quay về mặc định (tiếng Trung). */
-  const applyUserLang = (value) => {
+  const applyUserLang = useCallback((value) => {
     if (value === 'vi' || value === 'en' || value === 'zh') setPrimaryLang(value);
     else clearPrimaryLang();
-  };
+  }, [setPrimaryLang, clearPrimaryLang]);
   const [status, setStatus] = useState('loading');
   const [session, setSession] = useState(null);
 
@@ -43,7 +43,7 @@ export default function App() {
         if (active) setStatus('guest');
       });
     return () => { active = false; };
-  }, []);
+  }, [applyUserLang]);
 
   const logout = async () => {
     try {

@@ -35,7 +35,7 @@ export default function RackSettingsModal({ racks: current, onSave, onClose }) {
   }, [onClose]);
 
   const racks = useMemo(() => data?.layout?.map?.racks ?? [], [data]);
-  const zones = data?.layout?.zones ?? [];
+  const zones = useMemo(() => data?.layout?.zones ?? [], [data]);
 
   /** Nhóm dãy theo khu, khu nào có trong sơ đồ mới hiện. */
   const groups = useMemo(() => {

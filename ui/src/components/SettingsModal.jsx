@@ -82,7 +82,7 @@ export default function SettingsModal({
   }, [onClose]);
 
   const racks = useMemo(() => f3?.layout?.map?.racks ?? [], [f3]);
-  const zones = f3?.layout?.zones ?? [];
+  const zones = useMemo(() => f3?.layout?.zones ?? [], [f3]);
 
   /** Nhóm dãy theo khu, giữ đúng thứ tự dãy trong sơ đồ kho. */
   const rackGroups = useMemo(() => {

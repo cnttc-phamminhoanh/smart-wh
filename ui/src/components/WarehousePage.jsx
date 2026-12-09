@@ -24,6 +24,9 @@ const fillLevel = (pct) => {
   return 'low';
 };
 
+/** Bỏ dấu cách / gạch nối: gõ "a5313" hay "a5 3 13" vẫn ra "GIF3-A5-3-13". */
+const squashText = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
 /**
  * Thân một kệ: tách riêng và memo hoá để khi mở/đóng kệ (hoặc mở tất cả)
  * React không phải tạo lại hàng nghìn nút ô — đây là chỗ gây giật trước đây.
@@ -178,11 +181,11 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
     });
   }, [focus, data]);
 
-  const slots = data?.slots ?? {};
-  const fill = data?.fill ?? {};
-  const map = data?.layout?.map ?? null;
-  const cells = map?.cells ?? [];
-  const zones = data?.layout?.zones ?? [];
+  const slots = useMemo(() => data?.slots ?? {}, [data]);
+  const fill = useMemo(() => data?.fill ?? {}, [data]);
+  const map = useMemo(() => data?.layout?.map ?? null, [data]);
+  const cells = useMemo(() => map?.cells ?? [], [map]);
+  const zones = useMemo(() => data?.layout?.zones ?? [], [data]);
 
   /** Mở ô nào thì nạp lại mức đầy của ô đó vào thanh trượt. */
   useEffect(() => {
@@ -241,19 +244,18 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
   );
 
   const needle = query.trim().toLowerCase();
-  // Bỏ hết dấu cách / gạch nối để gõ "a5313" hay "a5 3 13" vẫn ra "GIF3-A5-3-13".
-  const squash = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  const flat = squash(needle);
+  const flat = squashText(needle);
   /** Gõ kèm tiền tố kho ("gif3-…") thì bỏ đi, còn lại so với mã ô rút gọn. */
   const needleBare = needle.replace(/^gif3[\s-]*/, '');
-  const flatOk = (text, full = text) => {
-    const raw = String(text ?? '').toLowerCase();
-    const whole = String(full ?? '').toLowerCase();
-    if (raw.includes(needleBare) || whole.includes(needleBare)) return true;
-    return flat.length >= 2 && (squash(raw).includes(flat) || squash(whole).includes(flat));
-  };
   const matches = useMemo(() => {
     if (!needle) return [];
+    /** So khớp: ưu tiên chuỗi nguyên văn, sau đó tới bản bỏ dấu cách / gạch nối. */
+    const flatOk = (text, full = text) => {
+      const raw = String(text ?? '').toLowerCase();
+      const whole = String(full ?? '').toLowerCase();
+      if (raw.includes(needleBare) || whole.includes(needleBare)) return true;
+      return flat.length >= 2 && (squashText(raw).includes(flat) || squashText(whole).includes(flat));
+    };
     const hits = new Map();
     // 1) Theo mã ô — tìm được cả ô trống. Gõ "A3-3-12", "a3 3 12" hay "gif3a3312" đều ra.
     // So với mã rút gọn (bỏ "GIF3-") để gõ "g" chỉ ra khu G, không phải mọi ô.
@@ -271,7 +273,7 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
       hits.set(loc, { loc, list, hit: found });
     });
     return [...hits.values()].sort((a, b) => a.loc.localeCompare(b.loc));
-  }, [needle, slots, cells]);
+  }, [needle, needleBare, flat, slots, cells]);
   const matchedLocs = useMemo(() => new Set(matches.map((hit) => hit.loc)), [matches]);
 
   // Tìm ra ô nào thì tự mở dãy kệ chứa ô đó (khu G mở cả hàng).

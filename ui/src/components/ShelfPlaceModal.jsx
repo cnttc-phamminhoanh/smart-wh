@@ -195,7 +195,7 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const slots = data?.slots ?? {};
+  const slots = useMemo(() => data?.slots ?? {}, [data]);
   /* Bản SQL chưa chạy script 14 thì chưa lưu được ngày lên kệ — khoá ô chọn ngày lại. */
   const dateReady = data?.dateReady !== false;
   const map = data?.layout?.map ?? null;
