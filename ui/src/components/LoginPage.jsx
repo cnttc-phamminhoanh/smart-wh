@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { User, Lock, LogIn, AlertTriangle } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { User, Lock, LogIn, AlertTriangle, UserCheck } from 'lucide-react';
 
 import { api } from '../api.js';
 import LangSwitch from './LangSwitch.jsx';
@@ -11,6 +11,16 @@ export default function LoginPage({ onLogin }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  /* Tài khoản khách: server chỉ cho biết có bật hay không. */
+  const [guest, setGuest] = useState(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.guestInfo()
+      .then((info) => { if (alive) setGuest(info); })
+      .catch(() => { if (alive) setGuest(null); });
+    return () => { alive = false; };
+  }, []);
 
   const submit = async (event) => {
     event.preventDefault();
@@ -27,6 +37,21 @@ export default function LoginPage({ onLogin }) {
     }
   };
 
+  /** Một nút cho cấp quản lý: server tự cấp phiên khách, không lộ mật khẩu. */
+  const guestLogin = async () => {
+    if (submitting || !guest?.enabled) return;
+    setError('');
+    setSubmitting(true);
+    try {
+      const result = await api.guestLogin();
+      onLogin(result);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="login-shell">
       <div className="login-lang">
@@ -38,6 +63,18 @@ export default function LoginPage({ onLogin }) {
         </div>
         <h1 className="login-title">Warehouse Management</h1>
         <p className="login-sub">{t('login.sub')}</p>
+
+        {guest?.enabled && (
+          <div className="login-guest" role="note">
+            <div className="login-guest-head">
+              <UserCheck size={14} />
+              <b>{t('login.guestTitle')}</b>
+              <button type="button" className="btn btn-ghost login-guest-btn" onClick={guestLogin} disabled={submitting}>
+                {t('login.guestButton')}
+              </button>
+            </div>
+          </div>
+        )}
 
         {error && (
           <div className="login-error" role="alert">

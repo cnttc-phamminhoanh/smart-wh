@@ -162,6 +162,27 @@ export const setUserRacks = (username, racks) => {
   return codes;
 };
 
+/* ---------------------------- Ngôn ngữ chính ---------------------------- */
+/**
+ * Ngôn ngữ chính lưu theo tài khoản (không theo máy), để đổi máy vẫn đúng.
+ * Chưa đặt thì trả '' — giao diện tự dùng mặc định tiếng Trung.
+ */
+const LANGS = new Set(['vi', 'en', 'zh']);
+
+export const getUserLang = (username) => {
+  if (!username) return '';
+  const code = String(readAll()[keyOf(username)]?.lang ?? '').toLowerCase();
+  return LANGS.has(code) ? code : '';
+};
+
+export const setUserLang = (username, lang) => {
+  if (!username) throw new Error('Thiếu tài khoản');
+  const code = String(lang ?? '').toLowerCase();
+  if (!LANGS.has(code)) throw new Error('Mã ngôn ngữ không hợp lệ');
+  patchUser(username, { lang: code });
+  return code;
+};
+
 /* ---------------------------- Mật khẩu ---------------------------- */
 
 const derive = (password, salt) =>

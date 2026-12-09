@@ -17,7 +17,7 @@ import DashboardPage from './components/DashboardPage.jsx';
 import UsersPage from './components/UsersPage.jsx';
 
 export default function PoListPage({ user, mode, onModeChange, onLogout }) {
-  const { t } = useI18n();
+  const { t, setPrimaryLang } = useI18n();
   const [groups, setGroups] = useState([]);
   /* Cấu hình nhóm mã + dãy kệ dùng chung một hộp thoại: settings = null | 'groups' | 'racks' */
   const [settings, setSettings] = useState(null);
@@ -35,6 +35,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     sortBy: 'mat_no',
     sortDir: 'asc',
     shelf: false,
+    short: false,
   });
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -58,10 +59,14 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
   const [dataModeBusy, setDataModeBusy] = useState(false);
   const [dataModeError, setDataModeError] = useState('');
   const [placeItems, setPlaceItems] = useState(null);
-  const [view, setView] = useState('list');
+  /* Sau khi xếp hàng xong: chuyển sang sơ đồ kho và mở đúng ô vừa xếp để đặt mức đầy. */
+  const [focus, setFocus] = useState(null);
+  const [view, setView] = useState('db');
   /* Tab đã mở thì giữ luôn trong DOM (chỉ ẩn đi) để chuyển qua lại không phải tải lại dữ liệu → hết giật */
-  const [openedViews, setOpenedViews] = useState(() => new Set(['list']));
+  const [openedViews, setOpenedViews] = useState(() => new Set(['db']));
   const shelfKeyLookup = useMemo(() => new Set(shelfKeys), [shelfKeys]);
+  /* Mã NPL của dòng đang tick đầu tiên — các dòng khác mã sẽ bị khoá chọn. */
+  const lockedMat = useMemo(() => [...selected.values()][0]?.mat_no ?? '', [selected]);
 
   useEffect(() => {
     setOpenedViews((prev) => (prev.has(view) ? prev : new Set(prev).add(view)));
@@ -206,16 +211,26 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
   const toggleSelect = useCallback((key, row) => {
     setSelected((current) => {
       const next = new Map(current);
-      if (next.has(key)) next.delete(key);
-      else next.set(key, row);
+      if (next.has(key)) {
+        next.delete(key);
+        return next;
+      }
+      /* Chỉ gom nhiều PO của cùng một mã NPL: dòng khác mã thì không nhận. */
+      const first = [...current.values()][0];
+      if (first && first.mat_no !== row.mat_no) return current;
+      next.set(key, row);
       return next;
     });
   }, []);
 
+  /* Chọn cả trang cũng chỉ áp cho các dòng cùng mã NPL với dòng đang tick. */
   const toggleSelectPage = useCallback((rows, allPicked) => {
     setSelected((current) => {
       const next = new Map(current);
-      rows.forEach((row) => {
+      const first = [...current.values()][0];
+      const mat = first?.mat_no ?? '';
+      const lines = mat ? rows.filter((row) => row.mat_no === mat) : rows;
+      lines.forEach((row) => {
         const key = shelfKeyOf(row);
         if (allPicked) next.delete(key);
         else next.set(key, row);
@@ -231,6 +246,11 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     setApplied((current) => ({ ...current, shelf: !current.shelf, page: 1 }));
   }, []);
 
+  /* Lọc "PO chưa về đủ số lượng": số tạm nhập < số lượng đặt. */
+  const toggleShortage = useCallback(() => {
+    setApplied((current) => ({ ...current, short: !current.short, page: 1 }));
+  }, []);
+
   /** Mở hộp thoại chọn ô kệ kho F3 cho các PO đang tick. */
   const addToShelf = () => {
     const rows = [...selected.values()].filter(Boolean);
@@ -238,13 +258,28 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     setPlaceItems(rows);
   };
 
-  /** Xếp xong: cập nhật lại kệ + danh sách, hiện thông báo. */
+  /** Xếp xong: cập nhật lại kệ + danh sách, chuyển sang sơ đồ kho mở ô vừa xếp. */
   const placed = (result) => {
     setPlaceItems(null);
     setSelected(new Map());
     setNotice(t('wh.done', { n: result.added, loc: result.loc }));
     setReloadToken((value) => value + 1);
+    const first = result?.locs?.[0];
+    if (first) {
+      setFocus({ loc: first, n: Date.now() });
+      setView('wh');
+    }
   };
+
+  /** Đặt ngôn ngữ chính: lưu theo tài khoản để lần đăng nhập sau mở đúng ngôn ngữ. */
+  const savePrimaryLang = useCallback(async (code) => {
+    setPrimaryLang(code);
+    try {
+      await api.saveMyLang(code);
+    } catch {
+      /* lưu server lỗi thì vẫn giữ lựa chọn trên máy này */
+    }
+  }, [setPrimaryLang]);
 
   const removeFromShelf = async () => {
     const keys = [...selected.keys()];
@@ -307,6 +342,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
           onOpenGroups={() => setSettings('groups')}
           onOpenRacks={() => setSettings('racks')}
           onChangePassword={() => setPasswordOpen(true)}
+          onPickLang={savePrimaryLang}
           onToggleDataMode={toggleDataMode}
           dataModeBusy={dataModeBusy}
           dataModeError={dataModeError}
@@ -331,6 +367,8 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
             applied={applied}
             groups={groups}
             forceAll={forceAll}
+            shortage={Boolean(applied.short)}
+            onToggleShortage={toggleShortage}
             keyword={keyword}
             onSearchKeyword={searchKeyword}
             onClearKeyword={clearKeyword}
@@ -344,6 +382,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
             onClearSearch={clearKeyword}
             mode={data?.mode ?? mode}
             selected={selected}
+            lockedMat={lockedMat}
             shelfKeys={shelfKeyLookup}
             shelfLocs={shelfLocs}
             shelfCount={shelfKeys.length}
@@ -356,12 +395,13 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
             onShelfRemove={removeFromShelf}
             onClearSelection={clearSelection}
             onToggleShelfMode={toggleShelfMode}
+            readOnly={user?.role === 'guest'}
           />
         </div>
 
         {openedViews.has('wh') && (
           <div className="app-view" hidden={view !== 'wh'}>
-            <WarehousePage reloadKey={reloadToken} active={view === 'wh'} dataMode={mode} />
+            <WarehousePage reloadKey={reloadToken} active={view === 'wh'} dataMode={mode} focus={focus} />
           </div>
         )}
 

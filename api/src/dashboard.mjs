@@ -2,6 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { sqlData } from './data-mode.mjs';
+import { getReceiptSummary } from './dashboard-receipts.mjs';
+import { getStockSummary } from './dashboard-stock.mjs';
+
 /**
  * Dashboard quản lý kho — dữ liệu lấy từ file "WH PO List.xlsx"
  * (2 sheet "Dashboard quản lý kho hàng" và "Dashboard lên dữ liệu").
@@ -25,25 +29,58 @@ const load = () => {
   return data;
 };
 
-/** Bỏ danh sách dòng lớn khỏi payload tổng quan — bảng chi tiết tải riêng. */
-export const getDashboard = () => {
+/**
+ * Bỏ danh sách dòng lớn khỏi payload tổng quan — bảng chi tiết tải riêng.
+ *
+ * Ba phần "PO nhận theo tháng", "Chi tiết nhập hàng" và "Giá trị tồn kho theo năm"
+ * lấy thẳng từ ERP; các phần còn lại (GAP ngày, tồn kho chi tiết) vẫn đọc từ file JSON.
+ * ERP lỗi thì giữ số cũ để dashboard vẫn mở được.
+ */
+export const getDashboard = async () => {
   const data = load();
   const strip = (detail) => ({
     sample: Boolean(detail?.sample),
     totals: detail?.totals ?? {},
     count: detail?.rows?.length ?? 0,
   });
+
+  let monthlyReceipts = data.monthlyReceipts;
+  let receiptDetail = strip(data.receiptDetail);
+  let stockByYear = data.stockByYear;
+  let stockDetail = strip(data.stockDetail);
+  /* Nguồn riêng cho khối tồn kho: ERP chưa cho đọc bi_stock thì vẫn là số mẫu. */
+  let stockSource = 'excel';
+
+  if (sqlData()) {
+    try {
+      const summary = await getReceiptSummary();
+      monthlyReceipts = summary.monthly;
+      receiptDetail = { sample: false, totals: summary.totals, count: summary.rows.length };
+    } catch {
+      /* giữ số cũ */
+    }
+    try {
+      const stock = await getStockSummary();
+      stockByYear = stock.chart;
+      stockDetail = { sample: false, totals: stock.totals, count: stock.rows.length };
+      stockSource = 'erp';
+    } catch {
+      /* giữ số cũ */
+    }
+  }
+
   return {
     generatedAt: data.generatedAt,
-    source: data.source,
+    source: sqlData() ? 'erp' : data.source,
     subtitle: data.subtitle,
     kpis: data.kpis,
-    monthlyReceipts: data.monthlyReceipts,
-    stockByYear: data.stockByYear,
+    monthlyReceipts,
+    stockByYear,
+    stockSource,
     stockByMonth: data.stockByMonth,
     gapDays: data.gapDays,
-    receiptDetail: strip(data.receiptDetail),
-    stockDetail: strip(data.stockDetail),
+    receiptDetail,
+    stockDetail,
   };
 };
 
@@ -72,12 +109,23 @@ const FIELD = {
 /** Tổng của một tập dòng (dùng khi bảng chi tiết đang lọc theo tháng). */
 const totalsOf = (type, rows) => {
   if (type === 'stock') {
-    const nums = rows.map((row) => Number(row.days)).filter((n) => Number.isFinite(n));
+    let qtySum = 0;
+    let daySum = 0;
+    let dayMax = 0;
+    let dayCount = 0;
+    rows.forEach((row) => {
+      qtySum += Number(row.qty) || 0;
+      const days = Number(row.days);
+      if (!Number.isFinite(days)) return;
+      daySum += days;
+      dayCount += 1;
+      if (days > dayMax) dayMax = days;
+    });
     return {
       lots: rows.length,
-      qty: rows.reduce((sum, row) => sum + (Number(row.qty) || 0), 0),
-      daysAvg: nums.length ? Math.round((nums.reduce((a, b) => a + b, 0) / nums.length) * 10) / 10 : 0,
-      daysMax: nums.length ? Math.max(...nums) : 0,
+      qty: qtySum,
+      daysAvg: dayCount ? Math.round((daySum / dayCount) * 10) / 10 : 0,
+      daysMax: dayMax,
     };
   }
   const gaps = rows.map((row) => Number(row.gap)).filter((n) => Number.isFinite(n));
@@ -95,10 +143,33 @@ const totalsOf = (type, rows) => {
  * Một trang của bảng chi tiết: lọc theo tháng (yyyy-mm) hoặc theo năm (yyyy) và từ khoá rồi cắt trang.
  * Tháng dùng để bấm vào cột "PO nhận theo tháng", năm dùng để bấm vào vòng tròn "Giá trị tồn kho".
  */
-export const getDetail = (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}) => {
+export const getDetail = async (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}) => {
   const data = load();
-  const detail = type === 'stock' ? data.stockDetail : data.receiptDetail;
-  const rows = detail?.rows ?? [];
+  let rows;
+  let baseTotals;
+  let source = 'excel';
+  if (sqlData()) {
+    /* Cả hai bảng chi tiết dùng dòng lấy từ ERP (đã nạp sẵn trong bộ nhớ); ERP lỗi thì rơi về số mẫu. */
+    try {
+      if (type === 'stock') {
+        const stock = await getStockSummary();
+        rows = stock.rows;
+        baseTotals = stock.totals;
+      } else {
+        const summary = await getReceiptSummary();
+        rows = summary.rows;
+        baseTotals = summary.totals;
+      }
+      source = 'erp';
+    } catch {
+      /* giữ số cũ */
+    }
+  }
+  if (!rows) {
+    const detail = type === 'stock' ? data.stockDetail : data.receiptDetail;
+    rows = detail?.rows ?? [];
+    baseTotals = detail?.totals ?? {};
+  }
   const needle = String(q).trim().toLowerCase();
   const fields = FIELD[type] ?? FIELD.receipts;
   const monthKey = String(month)
@@ -138,14 +209,18 @@ export const getDetail = (type, { q = '', page = 1, pageSize = 50, month = '', m
   const pages = Math.max(1, Math.ceil(total / size));
   const current = Math.min(Math.max(Number(page) || 1, 1), pages);
   const start = (current - 1) * size;
+  /* Có lọc (tháng / năm / từ khoá / nhóm hàng) thì chân bảng tính theo đúng tập đang xem,
+     không lọc gì thì dùng số tổng đã tính sẵn. */
+  const narrowed = Boolean(needle) || periods.length > 0 || types.length > 0 || groups.length > 0;
   return {
     type,
+    source,
     month: monthKey,
     total,
     page: current,
     pages,
     pageSize: size,
-    totals: monthKey ? totalsOf(type, filtered) : (detail?.totals ?? {}),
+    totals: narrowed ? totalsOf(type, filtered) : baseTotals,
     rows: filtered.slice(start, start + size),
   };
 };

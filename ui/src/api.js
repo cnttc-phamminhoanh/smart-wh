@@ -75,6 +75,14 @@ export const api = {
 
   me: () => request('/api/auth/me'),
 
+  /* Tài khoản khách: chỉ hỏi bật/tắt, mật khẩu do server giữ. */
+  guestInfo: () => request('/api/auth/guest'),
+  guestLogin: () => request('/api/auth/guest-login', { method: 'POST' }),
+
+  /* Ngôn ngữ chính lưu theo tài khoản, không theo máy. */
+  myLang: (signal) => request('/api/me/lang', { signal }),
+  saveMyLang: (lang) => request('/api/me/lang', { method: 'PUT', body: JSON.stringify({ lang }) }),
+
   goodsTypes: (q, signal) =>
     request(`/api/goods-types${toQuery({ q, limit: 24 })}`, { signal }),
 
@@ -176,10 +184,18 @@ export const api = {
     request('/api/admin/data-mode', { method: 'PUT', body: JSON.stringify({ mode }) }),
 
   poList: (params, signal) =>
-    request(`/api/po-list${toQuery({ ...params, shelf: params?.shelf ? 1 : undefined })}`, { signal }),
+    request(`/api/po-list${toQuery({
+      ...params,
+      shelf: params?.shelf ? 1 : undefined,
+      short: params?.short ? 1 : undefined,
+    })}`, { signal }),
 
   /* Link tải Excel: mở bằng thẻ <a download> để trình duyệt tự tải, không qua fetch. */
-  poExportUrl: (params) => `/api/po-export${toQuery({ ...params, shelf: params?.shelf ? 1 : undefined })}`,
+  poExportUrl: (params) => `/api/po-export${toQuery({
+    ...params,
+    shelf: params?.shelf ? 1 : undefined,
+    short: params?.short ? 1 : undefined,
+  })}`,
 
   poDetail: (params, signal) => request(`/api/po-detail${toQuery(params)}`, { signal }),
 };

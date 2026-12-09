@@ -12,6 +12,7 @@ import {
   Plus,
   RefreshCw,
   AlertTriangle,
+  PackageMinus,
   Search,
   X,
 } from 'lucide-react';
@@ -234,6 +235,8 @@ export default function PoTable({
   applied,
   groups = [],
   forceAll,
+  shortage = false,
+  onToggleShortage,
   keyword = '',
   onSearchKeyword,
   onClearKeyword,
@@ -247,11 +250,15 @@ export default function PoTable({
   onClearSearch,
   mode,
   selected,
+  /* Mã NPL đang được chọn: các dòng khác mã bị khoá, chỉ xem không tick được. */
+  lockedMat = '',
   shelfKeys,
   shelfLocs,
   shelfCount = 0,
   shelfMode = false,
   shelfBusy = false,
+  /* Tài khoản khách: ẩn các nút thao tác, chỉ để xem. */
+  readOnly = false,
   notice = '',
   onToggleSelect,
   onToggleSelectPage,
@@ -319,7 +326,13 @@ export default function PoTable({
   // Tải Excel: dùng thẻ <a> để trình duyệt tải file bằng cookie đăng nhập hiện có.
   const exportExcel = () => {
     const link = document.createElement('a');
-    link.href = api.poExportUrl({ q: applied.q, type: applied.type, ncc: applied.ncc, lang });
+    link.href = api.poExportUrl({
+      q: applied.q,
+      type: applied.type,
+      ncc: applied.ncc,
+      short: applied.short,
+      lang,
+    });
     link.download = '';
     document.body.appendChild(link);
     link.click();
@@ -338,11 +351,15 @@ export default function PoTable({
   useEffect(() => () => clearTimeout(openTimer.current), []);
   const rows = data?.rows ?? [];
   // Chọn dòng để lên kệ: khoá là "po_no|po_id|mat_no".
-  const pageKeys = rows.map((row) => shelfKeyOf(row));
   const picked = selected ?? new Set();
   const pickedCount = picked.size;
   const pickedOnShelf = [...picked.keys()].filter((key) => shelfKeys?.has(key) || shelfLocs?.has(key)).length;
-  const pageAllPicked = pageKeys.length > 0 && pageKeys.every((key) => picked.has(key));
+  /* Chọn cả trang chỉ gom các dòng cùng một mã NPL: ưu tiên mã đang chọn, chưa chọn gì
+     thì lấy mã của dòng đầu tiên — không bao giờ trộn nhiều mã trong một lần lên kệ. */
+  const pickMat = lockedMat || rows[0]?.mat_no || '';
+  const pickableRows = pickMat ? rows.filter((row) => row.mat_no === pickMat) : rows;
+  const pageAllPicked = pickableRows.length > 0
+    && pickableRows.every((row) => picked.has(shelfKeyOf(row)));
   // Lên kệ giờ là chọn đúng ô kệ trong kho, nên PO đã có trên kệ vẫn xếp lại / đổi ô được.
   const canAdd = pickedCount > 0;
   const canRemove = pickedOnShelf > 0;
@@ -377,7 +394,6 @@ export default function PoTable({
     <section className="card table-card">
       <div className="table-head">
         <h3 className="table-title">
-          {t('table.title')}
           <span className="count-pill">{loading && !data ? '…' : `${formatNumber(total)} PO`}</span>
           <NccFilter value={applied.ncc} onChange={onNcc} />
           {hasFilter && (
@@ -439,23 +455,35 @@ export default function PoTable({
           </form>
           <button
             type="button"
-            className="view-toggle btn-export"
+            className="view-toggle btn-export is-icon"
             onClick={exportExcel}
+            aria-label={t('table.export')}
             title={t('table.exportTitle')}
           >
-            <FileSpreadsheet size={14} />
-            {t('table.export')}
+            <FileSpreadsheet size={15} />
           </button>
+          {!readOnly && (
+            <button
+              type="button"
+              className="view-toggle"
+              aria-pressed={shelfMode}
+              onClick={onToggleShelfMode}
+              title={t('shelf.tip')}
+            >
+              <Package size={14} />
+              {t('shelf.title')}
+              {shelfCount > 0 && <span className="shelf-count">{formatNumber(shelfCount)}</span>}
+            </button>
+          )}
           <button
             type="button"
             className="view-toggle"
-            aria-pressed={shelfMode}
-            onClick={onToggleShelfMode}
-            title={t('shelf.tip')}
+            aria-pressed={shortage}
+            onClick={onToggleShortage}
+            title={t('table.shortageTitle')}
           >
-            <Package size={14} />
-            {t('shelf.title')}
-            {shelfCount > 0 && <span className="shelf-count">{formatNumber(shelfCount)}</span>}
+            <PackageMinus size={14} />
+            {t('table.shortage')}
           </button>
           <button
             type="button"
@@ -484,16 +512,19 @@ export default function PoTable({
         <table className="po-table" ref={tableRef}>
           <thead>
             <tr>
-              <th className="col-check" scope="col">
-                <input
-                  type="checkbox"
-                  className="row-check"
-                  checked={pageAllPicked}
-                  onChange={() => onToggleSelectPage?.(rows, pageAllPicked)}
-                  aria-label={t('shelf.pickAll')}
-                  title={t('shelf.pickAll')}
-                />
-              </th>
+              {!readOnly && (
+                <th className="col-check" scope="col">
+                  <input
+                    type="checkbox"
+                    className="row-check"
+                    checked={pageAllPicked}
+                    disabled={pickableRows.length === 0}
+                    onChange={() => onToggleSelectPage?.(pickableRows, pageAllPicked)}
+                    aria-label={t('shelf.pickAllSame')}
+                    title={t('shelf.pickAllSame')}
+                  />
+                </th>
+              )}
               {PO_COLUMNS.map((column) => {
                 const active = applied.sortBy === column.key;
                 const label = t(column.labelKey);
@@ -536,6 +567,8 @@ export default function PoTable({
             {!firstLoad && rows.map((row, index) => {
               const accent = ACCENT[statusInfo(row.status_po).tone] ?? ACCENT.slate;
               const mark = groupMarks[index] ?? {};
+              /* Đang chọn một mã NPL: dòng khác mã thì làm mờ và không cho tick. */
+              const locked = Boolean(lockedMat) && row.mat_no !== lockedMat;
               return (
                 <tr
                   key={`${row.po_no}-${row.po_id}-${row.mat_no}-${index}`}
@@ -543,6 +576,7 @@ export default function PoTable({
                     mark.start ? 'is-group-start' : '',
                     mark.end ? 'is-group-end' : '',
                     mark.alt ? 'is-group-alt' : '',
+                    locked ? 'is-locked' : '',
                   ].filter(Boolean).join(' ')}
                   style={{ '--row-accent': accent }}
                   onClick={(event) => {
@@ -566,16 +600,19 @@ export default function PoTable({
                     const key = shelfKeyOf(row);
                     const onShelf = Boolean(shelfKeys?.has(key) || shelfLocs?.has(key));
                     return (
-                      <td className="col-check" onClick={(event) => event.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          className="row-check"
-                          checked={picked.has(key)}
-                          onChange={() => onToggleSelect?.(key, row)}
-                          aria-label={t('shelf.pickAria')}
-                          title={onShelf ? t('shelf.onShelf') : t('shelf.pickAria')}
-                        />
-                      </td>
+                      !readOnly && (
+                        <td className="col-check" onClick={(event) => event.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            className="row-check"
+                            checked={picked.has(key)}
+                            disabled={locked}
+                            onChange={() => onToggleSelect?.(key, row)}
+                            aria-label={t('shelf.pickAria')}
+                            title={locked ? t('shelf.lockedHint') : (onShelf ? t('shelf.onShelf') : t('shelf.pickAria'))}
+                          />
+                        </td>
+                      )
                     );
                   })()}
                   {PO_COLUMNS.map((column) => (

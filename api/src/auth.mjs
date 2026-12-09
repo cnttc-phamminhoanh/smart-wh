@@ -3,7 +3,7 @@ import { Router } from 'express';
 
 import { config, useDatabase } from './config.mjs';
 import { currentDataMode } from './data-mode.mjs';
-import { checkStoredPassword } from './user-store.mjs';
+import { checkStoredPassword, getUserLang } from './user-store.mjs';
 import { authenticate, sessionUser, usersReady } from './users.mjs';
 
 const COOKIE_NAME = 'swh_auth';
@@ -11,6 +11,18 @@ const MAX_AGE_SECONDS = Math.round(config.auth.ttlHours * 3600);
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
 const LOGIN_MAX_ATTEMPTS = 20;
 const SESSION_CACHE_MS = 15000;
+
+/**
+ * Tài khoản khách dùng chung: không nằm trong bảng swh.users, chỉ để xem dữ liệu.
+ * Mọi thao tác ghi đều bị chặn bằng requireWrite bên dưới.
+ */
+const guestProfile = () => ({
+  id: null,
+  username: config.guest.username,
+  displayName: 'Khách',
+  role: 'guest',
+  mustChange: false,
+});
 
 const loginAttempts = new Map();
 /** Nhớ tạm trạng thái tài khoản 15 giây để mỗi request không phải hỏi DB một lần. */
@@ -86,6 +98,7 @@ const equalString = (a, b) => {
 
 /** Tài khoản còn hiệu lực không (bị chặn hoặc đã đổi vai trò thì phiên cũ mất hiệu lực). */
 const currentSession = async (payload) => {
+  if (payload.g) return config.guest.enabled ? guestProfile() : null;
   if (!useDatabase || !(await usersReady())) {
     return { id: null, username: payload.u, displayName: null, role: 'admin', mustChange: false };
   }
@@ -144,6 +157,17 @@ export const requireAdmin = (req, res, next) => {
   next();
 };
 
+/** Tài khoản khách chỉ được xem: chặn mọi thao tác ghi. */
+export const requireWrite = (req, res, next) => {
+  if (req.user?.role === 'guest') {
+    res.status(403).json({
+      error: { code: 'READ_ONLY', message: 'Tài khoản khách chỉ được xem dữ liệu' },
+    });
+    return;
+  }
+  next();
+};
+
 export const authRouter = Router();
 
 authRouter.post('/login', async (req, res, next) => {
@@ -160,6 +184,27 @@ authRouter.post('/login', async (req, res, next) => {
   if (isRateLimited(key, now)) {
     res.status(429).json({
       error: { code: 'TOO_MANY_ATTEMPTS', message: 'Sai quá nhiều lần, thử lại sau 15 phút' },
+    });
+    return;
+  }
+
+  /* Tài khoản khách: kiểm tra trước DB, không phụ thuộc bảng swh.users. */
+  if (config.guest.enabled
+    && username === config.guest.username
+    && equalString(password, config.guest.password)) {
+    loginAttempts.delete(key);
+    const token = sign({ u: username, r: 'guest', g: 1, exp: now + MAX_AGE_SECONDS * 1000 });
+    res.cookie(COOKIE_NAME, token, {
+      httpOnly: true,
+      sameSite: 'lax',
+      secure: config.auth.secureCookie,
+      maxAge: MAX_AGE_SECONDS * 1000,
+      path: '/',
+    });
+    res.json({
+      user: guestProfile(),
+      mode: currentDataMode() === 'demo' ? 'demo' : 'sql',
+      lang: getUserLang(username) || '',
     });
     return;
   }
@@ -201,6 +246,7 @@ authRouter.post('/login', async (req, res, next) => {
           mustChange: user.mustChange,
         },
         mode: currentDataMode() === 'demo' ? 'demo' : 'sql',
+        lang: getUserLang(user.username) || '',
       });
       return;
     }
@@ -230,6 +276,7 @@ authRouter.post('/login', async (req, res, next) => {
     res.json({
       user: { id: null, username, displayName: null, role: 'admin', mustChange: false },
       mode: 'demo',
+      lang: getUserLang(username) || '',
     });
   } catch (error) {
     next(error);
@@ -244,5 +291,36 @@ authRouter.post('/logout', (req, res) => {
 });
 
 authRouter.get('/me', requireAuth, (req, res) => {
-  res.json({ user: req.user, mode: currentDataMode() === 'demo' ? 'demo' : 'sql' });
+  res.json({
+    user: req.user,
+    mode: currentDataMode() === 'demo' ? 'demo' : 'sql',
+    lang: getUserLang(req.user.username) || '',
+  });
+});
+
+/** Trang login hỏi xem có bật tài khoản khách không (không trả tài khoản/mật khẩu).
+    Tắt bằng GUEST_ENABLED=false. */
+authRouter.get('/guest', (req, res) => {
+  res.json({ enabled: config.guest.enabled });
+});
+
+/** Đăng nhập khách một chạm: server tự cấp phiên, trình duyệt không cần biết mật khẩu. */
+authRouter.post('/guest-login', (req, res) => {
+  if (!config.guest.enabled) {
+    res.status(403).json({ error: { code: 'GUEST_DISABLED', message: 'Tài khoản khách đang tắt' } });
+    return;
+  }
+  const token = sign({ u: config.guest.username, r: 'guest', g: 1, exp: Date.now() + MAX_AGE_SECONDS * 1000 });
+  res.cookie(COOKIE_NAME, token, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: config.auth.secureCookie,
+    maxAge: MAX_AGE_SECONDS * 1000,
+    path: '/',
+  });
+  res.json({
+    user: guestProfile(),
+    mode: currentDataMode() === 'demo' ? 'demo' : 'sql',
+    lang: '',
+  });
 });

@@ -21,6 +21,13 @@ export const config = {
     ttlHours: asNumber(env.AUTH_TTL_HOURS, 24),
     secureCookie: asBool(env.COOKIE_SECURE, false),
   },
+  /* Tài khoản khách dùng chung, chỉ xem dữ liệu — để cấp quản lý vẫn vào được
+     khi tài khoản riêng gặp sự cố. Tắt bằng GUEST_ENABLED=false. */
+  guest: {
+    enabled: asBool(env.GUEST_ENABLED, true),
+    username: String(env.GUEST_USER ?? 'guest').trim() || 'guest',
+    password: env.GUEST_PASSWORD ?? 'Guest@2026',
+  },
   db: {
     server: env.DB_SERVER || '',
     port: asNumber(env.DB_PORT, 1433),

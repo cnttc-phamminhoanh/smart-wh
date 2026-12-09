@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   FlaskConical,
   KeyRound,
+  Languages,
   LayoutDashboard,
   LogOut,
   SlidersHorizontal,
@@ -12,7 +14,7 @@ import {
 } from 'lucide-react';
 
 import LangSwitch from './LangSwitch.jsx';
-import { useI18n } from '../lib/i18n.jsx';
+import { LANGS, useI18n } from '../lib/i18n.jsx';
 import initialsOf from '../lib/initials.js';
 
 export default function AppHeader({
@@ -27,16 +29,21 @@ export default function AppHeader({
   onOpenUsers,
   onOpenGroups,
   onChangePassword,
+  onPickLang,
   onToggleDataMode,
   dataModeBusy = false,
   dataModeError = '',
   onLogout,
 }) {
-  const { t } = useI18n();
+  const { t, primaryLang } = useI18n();
   const [open, setOpen] = useState(false);
+  /* Mục "Ngôn ngữ chính" bung ra 3 lựa chọn khi bấm. */
+  const [langOpen, setLangOpen] = useState(false);
   const wrapRef = useRef(null);
   /* Hiện tên nhân viên (lấy từ emp_name), thiếu thì mới dùng mã đăng nhập */
   const label = user?.displayName?.trim() || user?.username || '?';
+  /* Nhãn ngắn VI/EN/中 của ngôn ngữ đang để làm ngôn ngữ chính. */
+  const shortLang = (code) => LANGS.find((item) => item.code === code)?.short ?? '—';
   /* Avatar lấy chữ cái của tên, không lấy số đầu của mã nhân viên */
   const initial = initialsOf(label);
   const isDemo = mode === 'demo';
@@ -135,7 +142,7 @@ export default function AppHeader({
             type="button"
             className="user-chip"
             data-open={open}
-            onClick={() => setOpen((value) => !value)}
+            onClick={() => setOpen((value) => { if (value) setLangOpen(false); return !value; })}
             title={t('user.menuTitle')}
             aria-haspopup="menu"
             aria-expanded={open}
@@ -161,6 +168,50 @@ export default function AppHeader({
                 </div>
               </div>
 
+              {/* Ngôn ngữ chính: một hàng giống các mục khác, bấm mới bung 3 lựa chọn. */}
+              {user?.role !== 'guest' && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="user-menu-item"
+                    data-on={langOpen ? 'true' : undefined}
+                    aria-expanded={langOpen}
+                    title={t('lang.primaryHint')}
+                    onClick={() => setLangOpen((value) => !value)}
+                  >
+                    <Languages size={15} />
+                    <span className="user-menu-label">{t('lang.primary')}</span>
+                    <span className="user-menu-value">{shortLang(primaryLang)}</span>
+                    <ChevronDown size={13} className="user-caret" data-open={langOpen} />
+                  </button>
+                  {langOpen && (
+                    <div className="user-menu-sub" role="group" aria-label={t('lang.primary')}>
+                      {LANGS.map((item) => (
+                        <button
+                          key={item.code}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={item.code === primaryLang}
+                          className="user-menu-item is-sub"
+                          onClick={() => {
+                            setLangOpen(false);
+                            setOpen(false);
+                            onPickLang?.(item.code);
+                          }}
+                        >
+                          <Check
+                            size={13}
+                            className="user-menu-tick"
+                            data-on={item.code === primaryLang ? 'true' : undefined}
+                          />
+                          <span className="user-menu-label">{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
               {/* Chuyển trang đã có thanh tab ở giữa header, nên menu tài khoản chỉ còn
                   các mục thiết lập: quản lý tài khoản (admin), cấu hình nhóm, đổi mật khẩu, đăng xuất. */}
 
@@ -196,21 +247,26 @@ export default function AppHeader({
               {/* Cấu hình nhóm mã và dãy kệ nay nằm chung một hộp thoại, một mục menu là đủ.
                   Giữ đúng một hàng icon + chữ như mục Đổi mật khẩu cho đồng bộ; số lượng
                   nhóm/dãy hiện trong hộp thoại và ở tooltip. */}
-              <button
-                type="button"
-                role="menuitem"
-                className="user-menu-item"
-                onClick={choose(onOpenGroups)}
-                title={t('settings.summary', { g: groupCount, r: rackCount })}
-              >
-                <SlidersHorizontal size={15} />
-                <span className="user-menu-label">{t('settings.title')}</span>
-              </button>
+              {/* Tài khoản khách chỉ xem: không hiện các mục thiết lập / đổi mật khẩu. */}
+              {user?.role !== 'guest' && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="user-menu-item"
+                    onClick={choose(onOpenGroups)}
+                    title={t('settings.summary', { g: groupCount, r: rackCount })}
+                  >
+                    <SlidersHorizontal size={15} />
+                    <span className="user-menu-label">{t('settings.title')}</span>
+                  </button>
 
-              <button type="button" role="menuitem" className="user-menu-item" onClick={choose(onChangePassword)}>
-                <KeyRound size={15} />
-                <span className="user-menu-label">{t('user.password')}</span>
-              </button>
+                  <button type="button" role="menuitem" className="user-menu-item" onClick={choose(onChangePassword)}>
+                    <KeyRound size={15} />
+                    <span className="user-menu-label">{t('user.password')}</span>
+                  </button>
+                </>
+              )}
 
               <div className="user-menu-sep" />
 

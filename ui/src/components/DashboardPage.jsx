@@ -76,15 +76,15 @@ const toMonthName = (raw, t, lang) => {
 
 const DETAIL_COLUMNS = {
   receipts: [
-    { key: 'style', label: 'db.col.style', width: '11.5%' },
-    { key: 'matType', label: 'db.col.matType', width: '6.5%' },
-    { key: 'matNoName', label: 'db.col.matNoName', width: '16%', merged: true },
-    { key: 'pmcDate', label: 'db.col.pmc', width: '12%', date: true },
-    { key: 'supplyDate', label: 'db.col.supply', width: '12%', date: true },
-    { key: 'rcvDate', label: 'db.col.rcv', width: '12%', date: true },
-    { key: 'po', label: 'db.col.po', width: '11%', po: true },
+    { key: 'style', label: 'db.col.style', width: '9.5%' },
+    { key: 'matType', label: 'db.col.matType', width: '11.5%', wrap: true },
+    { key: 'matNoName', label: 'db.col.matNoName', width: '17.5%', merged: true },
+    { key: 'pmcDate', label: 'db.col.pmc', width: '10%', date: true },
+    { key: 'supplyDate', label: 'db.col.supply', width: '10%', date: true },
+    { key: 'rcvDate', label: 'db.col.rcv', width: '11%', date: true, sub: true },
+    { key: 'po', label: 'db.col.po', width: '14%', po: true },
     { key: 'gap', label: 'db.col.gap', width: '8%', gap: true, title: 'db.col.gapFull' },
-    { key: 'status', label: 'db.col.status', width: '10.5%', status: true, center: true },
+    { key: 'status', label: 'db.col.status', width: '8.5%', status: true, center: true },
   ],
   stock: [
     { key: 'style', label: 'db.col.style', width: '12%' },
@@ -97,6 +97,17 @@ const DETAIL_COLUMNS = {
   ],
 };
 
+/* Bảng tồn kho khi lấy từ ERP (bi_stock): không có cột Style nên bỏ đi và nới các cột còn lại.
+   Số lô của ERP dài (ví dụ 250915006-54-G-F189) nên cột Mat Lot. rộng hơn bản Excel. */
+const STOCK_COLUMNS_ERP = [
+  { key: 'matLot', label: 'db.col.matLot', width: '22%' },
+  { key: 'matType', label: 'db.col.matType', width: '11%', wrap: true },
+  { key: 'matNoName', label: 'db.col.matNoName', width: '20%', merged: true },
+  { key: 'poWhDate', label: 'db.col.poWh', width: '15%', date: true },
+  { key: 'days', label: 'db.col.days', width: '14%', num: true },
+  { key: 'qty', label: 'db.col.qty', width: '18%', num: true },
+];
+
 /**
  * Hai bảng chi tiết nằm ngay trên trang dashboard (cuộn xuống dưới các biểu đồ).
  * Dữ liệu lấy theo từng trang từ /api/dashboard/detail nên mở trang vẫn nhẹ.
@@ -106,7 +117,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
   const [page, setPage] = useState(1);
-  const [state, setState] = useState({ rows: [], total: 0, pages: 1, totals: {}, loading: true });
+  const [state, setState] = useState({ rows: [], total: 0, pages: 1, totals: {}, loading: true, source: 'excel' });
   const periodMonth = month?.key ?? year?.key ?? '';
   const periodKey = `${periodMonth}|${matGroup}`;
   const chip = month ?? year;
@@ -133,6 +144,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         total: result.total ?? 0,
         pages: result.pages ?? 1,
         totals: result.totals ?? {},
+        source: result.source ?? 'excel',
         loading: false,
       }))
       .catch((err) => {
@@ -142,7 +154,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
   }, [type, term, page, periodKey, periodMonth, matGroup]);
 
   const isStock = type === 'stock';
-  const columns = DETAIL_COLUMNS[type];
+  const columns = isStock && state.source === 'erp' ? STOCK_COLUMNS_ERP : DETAIL_COLUMNS[type];
   const totals = state.totals ?? {};
 
   const renderCell = (row, col) => {
@@ -157,7 +169,19 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         </span>
       );
     }
-    if (col.date) return formatDate(value);
+    if (col.date) {
+      const text = formatDate(value);
+      const qty = Number(row.qty);
+      if (!col.sub || !Number.isFinite(qty) || !qty) return text;
+      const unit = row.unit ? ` ${row.unit}` : '';
+      const amount = `${formatNumber(qty)}${unit}`;
+      return (
+        <span className="db-cell-date" title={amount}>
+          <span>{text}</span>
+          <small>{amount}</small>
+        </span>
+      );
+    }
     if (col.num) return value === null || value === undefined ? '–' : formatNumber(value);
     if (col.gap) {
       if (value === null || value === undefined) return '–';
@@ -174,7 +198,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         ? <span className="db-cell-po" title={value}>{value}</span>
         : <span className="db-muted">–</span>;
     }
-    if (col.wide) return <span className="db-cell-long" title={value}>{value || '–'}</span>;
+    if (col.wrap) return <span className="db-cell-clamp" title={value || ''}>{value || '–'}</span>;
     return <span className="db-cell-long" title={value || ''}>{value || '–'}</span>;
   };
 
@@ -247,7 +271,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
           <em>{page} / {state.pages}</em>
           <button type="button" onClick={() => setPage((p) => Math.min(state.pages, p + 1))} disabled={page >= state.pages || state.loading}>›</button>
         </span>
-        <span className="db-count">{t('db.detail.rows', { n: formatNumber(state.total) })}</span>
+        <span className="db-count">{state.loading && !state.rows.length ? '…' : t('db.detail.rows', { n: formatNumber(state.total) })}</span>
         {isStock ? (
           <>
             <span>{t('db.detail.totalLots')}: <b>{formatNumber(totals.lots)}</b></span>
@@ -549,6 +573,8 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
 
   const receipts = data?.monthlyReceipts ?? [];
   const stockYear = data?.stockByYear ?? [];
+  /* Nhãn nguồn dữ liệu: 2 khối PO nhận theo tháng + chi tiết nhập hàng đã lấy từ ERP. */
+  const fromErp = data?.source === 'erp';
 
   /* ---- biểu đồ 1: PO nhập sớm / tổng PO nhận theo tháng ---- */
   const receiptMax = useMemo(
@@ -689,7 +715,7 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
     <div className="db-page">
       {active && actionSlot && createPortal(
         <div className="db-head-actions">
-          <span className="db-tag" title={t('db.sampleHint')}>{t('db.sample')}</span>
+          <span className="db-tag" title={t(fromErp ? 'db.erpHint' : 'db.sampleHint')}>{t(fromErp ? 'db.erp' : 'db.sample')}</span>
           <button type="button" className="wh-zbtn is-text" onClick={() => reload()} disabled={loading} data-spin={loading}>
             <RefreshCw size={13} />
             {t('db.reload')}
@@ -858,6 +884,9 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
               </div>
             )}
           </header>
+          {data && data.stockSource !== 'erp' && (
+            <div className="db-pending">{t('db.stockPending')}</div>
+          )}
           {pieGroups.length === 0 ? (
             <div className="db-empty">{t('db.empty')}</div>
           ) : (

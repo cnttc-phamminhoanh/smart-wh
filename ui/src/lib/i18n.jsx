@@ -8,7 +8,9 @@ export const LANGS = [
 
 export const LOCALES = { vi: 'vi-VN', en: 'en-US', zh: 'zh-CN' };
 
-const STORAGE_KEY = 'swh.lang';
+/* Chỉ ngôn ngữ CHÍNH (đặt trong menu tài khoản) mới được ghi nhớ trên máy này.
+   Nút chuyển nhanh chỉ đổi tạm trong phiên, mở lại trang là về đúng ngôn ngữ chính. */
+const STORAGE_KEY = 'swh.lang.primary';
 const FALLBACK = 'vi';
 /* Lần đầu vào trang (chưa có lựa chọn nào được lưu) thì mặc định tiếng Trung */
 const DEFAULT_LANG = 'zh';
@@ -33,6 +35,11 @@ const DICT = {
     'login.demoTitle': 'Tài khoản demo:',
     'login.demoHint': 'Đổi tài khoản trong file api/.env trước khi chạy thật.',
     'login.mascotAlt': 'Linh vật Warehouse Management',
+    'login.guestTitle': 'Tài khoản khách',
+    'login.guestButton': 'Đăng nhập khách',
+    'lang.primary': 'Ngôn ngữ chính',
+    'lang.primaryHint': 'Lần đăng nhập sau sẽ mở đúng ngôn ngữ này.',
+    'lang.backPrimary': 'Về ngôn ngữ chính',
 
     'lang.label': 'Ngôn ngữ',
 
@@ -218,6 +225,8 @@ const DICT = {
     'stat.lateNote': 'GAP Days > 0',
 
     'table.title': 'Danh sách PO',
+    'table.shortage': 'PO chưa về đủ',
+    'table.shortageTitle': 'Chỉ hiện các PO có số lượng tạm nhập nhỏ hơn số lượng đặt',
     'table.allCols': 'Xem đủ cột',
     'table.allColsOn': 'Đang xem đủ cột',
     'table.allColsTitle': 'Bật để xem toàn bộ cột ngay cả trên màn hình nhỏ (bảng sẽ cuộn ngang)',
@@ -250,6 +259,8 @@ const DICT = {
     'shelf.saveFailed': 'Chưa lưu được kệ, thử lại giúp mình nhé',
     'shelf.pickAria': 'Chọn PO này',
     'shelf.pickAll': 'Chọn tất cả PO trên trang này',
+    'shelf.pickAllSame': 'Chọn các PO cùng mã NPL trên trang này',
+    'shelf.lockedHint': 'Chỉ chọn được các PO cùng mã NPL với dòng đang tick',
     'shelf.onShelf': 'PO này đang nằm trên kệ',
     'shelf.emptyTitle': 'Chưa có PO nào trên kệ',
     'shelf.emptyHint': 'Tick ô ở đầu mỗi dòng để chọn PO, rồi bấm “Lên kệ” để xếp vào kệ kho F3. Bật lại nút này để xem nhanh các PO đã lên kệ.',
@@ -325,6 +336,11 @@ const DICT = {
     'wh.pickedSlots': 'Ô đã chọn ({n})',
     'wh.autoNote': 'Ô trên là hệ thống tự gợi ý.',
     'wh.slotFor': 'Ô',
+    'wh.rollQty': 'Số cuộn',
+    'wh.boxQty': 'Số thùng',
+    'wh.color': 'Màu sắc',
+    'wh.note': 'Ghi chú',
+    'wh.detailDash': '-',
     'wh.slotWord': 'ô',
     'wh.addSlot': 'Thêm ô cho PO này',
     'wh.addSlotShort': 'Thêm ô',
@@ -433,6 +449,8 @@ const DICT = {
     'status.dueSoonShort': 'Sắp về',
     'status.lateLot': 'Lô hàng trễ hẹn',
     'status.lateLotShort': 'Trễ hẹn',
+    'status.iqc': 'Kiểm IQC',
+    'status.iqcShort': 'Kiểm IQC',
     'status.iqcChecked': 'Đã kiểm IQC',
     'status.iqcCheckedShort': 'Đã kiểm IQC',
     'status.importRequested': 'Đã gửi yêu cầu nhập kho chính thức',
@@ -475,6 +493,9 @@ const DICT = {
     'db.sub': 'Dành cho cấp quản lý — nhìn nhanh tồn kho, hàng về và hàng cần xử lý.',
     'db.sample': 'Dữ liệu Excel',
     'db.sampleHint': 'Số liệu đọc từ file WH PO List.xlsx, chưa nối SQL Server.',
+    'db.erp': 'Dữ liệu ERP',
+    'db.erpHint': 'PO nhận theo tháng, chi tiết nhập hàng và tồn kho theo năm lấy trực tiếp từ ERP (6 tháng gần nhất); các thẻ số liệu còn lại vẫn đọc từ file Excel.',
+    'db.stockPending': 'Chưa đọc được bi_stock từ ERP — đang hiện số mẫu của file Excel.',
     'db.reload': 'Tải lại',
     'db.loading': 'Đang tải số liệu…',
     'db.error': 'Chưa tải được số liệu.',
@@ -592,6 +613,11 @@ const DICT = {
     'login.demoTitle': 'Demo account:',
     'login.demoHint': 'Change the account in api/.env before going live.',
     'login.mascotAlt': 'Warehouse Management mascot',
+    'login.guestTitle': 'Guest account',
+    'login.guestButton': 'Sign in as guest',
+    'lang.primary': 'Primary language',
+    'lang.primaryHint': 'Next sign-in opens in this language.',
+    'lang.backPrimary': 'Back to primary language',
 
     'lang.label': 'Language',
 
@@ -777,6 +803,8 @@ const DICT = {
     'stat.lateNote': 'GAP Days > 0',
 
     'table.title': 'PO List',
+    'table.shortage': 'PO short-received',
+    'table.shortageTitle': 'Show only POs whose received quantity is lower than the ordered quantity',
     'table.allCols': 'Show all columns',
     'table.allColsOn': 'All columns shown',
     'table.allColsTitle': 'Turn on to see every column even on a small screen (the table scrolls sideways)',
@@ -808,6 +836,8 @@ const DICT = {
     'shelf.saveFailed': 'Could not save the shelf, please try again',
     'shelf.pickAria': 'Select this PO',
     'shelf.pickAll': 'Select all PO on this page',
+    'shelf.pickAllSame': 'Select POs with the same material code on this page',
+    'shelf.lockedHint': 'Only POs with the same material code as the ticked row can be selected',
     'shelf.onShelf': 'This PO is on your shelf',
     'shelf.emptyTitle': 'No PO on the shelf yet',
     'shelf.emptyHint': 'Tick the box at the start of a row, then press “Add to shelf” to place the PO on an F3 shelf. Turn this filter on again to see them fast.',
@@ -883,6 +913,11 @@ const DICT = {
     'wh.pickedSlots': 'Chosen slots ({n})',
     'wh.autoNote': 'These slots are the system’s suggestion.',
     'wh.slotFor': 'Slot',
+    'wh.rollQty': 'Rolls',
+    'wh.boxQty': 'Boxes',
+    'wh.color': 'Colour',
+    'wh.note': 'Note',
+    'wh.detailDash': '-',
     'wh.slotWord': 'slot',
     'wh.addSlot': 'Add another slot for this PO',
     'wh.addSlotShort': 'Add slot',
@@ -993,6 +1028,8 @@ const DICT = {
     'status.dueSoonShort': 'Due soon',
     'status.lateLot': 'Late shipment',
     'status.lateLotShort': 'Late',
+    'status.iqc': 'IQC check',
+    'status.iqcShort': 'IQC check',
     'status.iqcChecked': 'IQC checked',
     'status.iqcCheckedShort': 'IQC checked',
     'status.importRequested': 'Official import requested',
@@ -1035,6 +1072,9 @@ const DICT = {
     'db.sub': 'For managers — stock value, incoming lots and items that need action at a glance.',
     'db.sample': 'Excel data',
     'db.sampleHint': 'Numbers read from WH PO List.xlsx, not yet wired to SQL Server.',
+    'db.erp': 'ERP data',
+    'db.erpHint': 'Monthly PO receipts, receipt detail and stock-by-year come straight from ERP (last 6 months); other KPI cards still read from the Excel file.',
+    'db.stockPending': 'Cannot read bi_stock from ERP yet — showing sample numbers from the Excel file.',
     'db.reload': 'Reload',
     'db.loading': 'Loading figures…',
     'db.error': 'Could not load the figures.',
@@ -1152,6 +1192,11 @@ const DICT = {
     'login.demoTitle': '演示账号：',
     'login.demoHint': '正式运行前请在 api/.env 中修改账号。',
     'login.mascotAlt': 'Warehouse Management 吉祥物',
+    'login.guestTitle': '访客账号',
+    'login.guestButton': '以访客登录',
+    'lang.primary': '首选语言',
+    'lang.primaryHint': '下次登录将使用此语言。',
+    'lang.backPrimary': '回到首选语言',
 
     'lang.label': '语言',
 
@@ -1337,6 +1382,8 @@ const DICT = {
     'stat.lateNote': 'GAP 天数 > 0',
 
     'table.title': 'PO 列表',
+    'table.shortage': '未收足 PO',
+    'table.shortageTitle': '仅显示临时收货数量小于 PO 数量的 PO',
     'table.allCols': '显示全部列',
     'table.allColsOn': '已显示全部列',
     'table.allColsTitle': '开启后小屏幕也可查看全部列（表格将横向滚动）',
@@ -1368,6 +1415,8 @@ const DICT = {
     'shelf.saveFailed': '货架保存失败，请重试',
     'shelf.pickAria': '选择此 PO',
     'shelf.pickAll': '选择本页所有 PO',
+    'shelf.pickAllSame': '选择本页同一物料编码的 PO',
+    'shelf.lockedHint': '只能选择与已勾选行相同物料编码的 PO',
     'shelf.onShelf': '此 PO 已在货架上',
     'shelf.emptyTitle': '还没有已上架的 PO',
     'shelf.emptyHint': '勾选行首方框选择 PO，再点“上架”即可放到 F3 货架。之后打开本按钮可快速查看。',
@@ -1443,6 +1492,11 @@ const DICT = {
     'wh.pickedSlots': '已选格（{n}）',
     'wh.autoNote': '上面的格是系统自动推荐的。',
     'wh.slotFor': '格',
+    'wh.rollQty': '卷数',
+    'wh.boxQty': '箱数',
+    'wh.color': '颜色',
+    'wh.note': '备注',
+    'wh.detailDash': '-',
     'wh.slotWord': '格',
     'wh.addSlot': '给这个 PO 再加一格',
     'wh.addSlotShort': '加一格',
@@ -1553,6 +1607,8 @@ const DICT = {
     'status.dueSoonShort': '即将到货',
     'status.lateLot': '批次逾期',
     'status.lateLotShort': '逾期',
+    'status.iqc': 'IQC 检验',
+    'status.iqcShort': 'IQC 检验',
     'status.iqcChecked': '已检 IQC',
     'status.iqcCheckedShort': '已检 IQC',
     'status.importRequested': '已发正式入库申请',
@@ -1595,6 +1651,9 @@ const DICT = {
     'db.sub': '面向管理层 — 快速查看库存、到货与待处理情况。',
     'db.sample': 'Excel 数据',
     'db.sampleHint': '数字读取自 WH PO List.xlsx，尚未接入 SQL Server。',
+    'db.erp': 'ERP 数据',
+    'db.erpHint': '每月 PO 收货、入库明细与年度库存直接取自 ERP（最近 6 个月）；其余指标卡仍读取 Excel 文件。',
+    'db.stockPending': '尚未从 ERP 读到 bi_stock，当前显示 Excel 里的示例数据。',
     'db.reload': '刷新',
     'db.loading': '正在加载数据…',
     'db.error': '数据加载失败。',
@@ -1707,8 +1766,19 @@ export function translate(lang, key, params) {
   ));
 }
 
+/** Ngôn ngữ chính đã lưu trên máy này ('' = chưa đặt). */
+const readPrimary = () => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    return LANGS.some((item) => item.code === saved) ? saved : '';
+  } catch {
+    return '';
+  }
+};
+
 const readLang = () => {
   try {
+    localStorage.removeItem('swh.lang'); /* khoá cũ, không dùng nữa */
     const saved = localStorage.getItem(STORAGE_KEY);
     if (LANGS.some((item) => item.code === saved)) return saved;
   } catch {
@@ -1719,12 +1789,19 @@ const readLang = () => {
 
 const I18nContext = createContext({
   lang: FALLBACK,
+  primaryLang: '',
   setLang: () => {},
+  setPrimaryLang: () => {},
+  clearPrimaryLang: () => {},
   t: (key) => key,
 });
 
+const primaryOf = (code) => (LANGS.some((item) => item.code === code) ? code : '');
+
 export function I18nProvider({ children }) {
   const [lang, setLangState] = useState(readLang);
+  /* Ngôn ngữ chính đang lưu cho tài khoản (rỗng = chưa đặt). */
+  const [primaryLang, setPrimaryState] = useState(readPrimary);
 
   // Đồng bộ ngay trước khi các component con render, để số/ngày đổi đúng định dạng.
   currentLang = lang;
@@ -1733,13 +1810,31 @@ export function I18nProvider({ children }) {
     document.documentElement.lang = lang === 'vi' ? 'vi' : (lang === 'zh' ? 'zh-CN' : 'en');
   }, [lang]);
 
-  // Chỉ ghi nhớ khi người dùng thực sự chọn ngôn ngữ; lần đầu vào trang không ghi gì
-  // để lần mở đầu tiên luôn rơi vào ngôn ngữ mặc định.
+  /* Nút chuyển nhanh: chỉ đổi trong phiên, không ghi nhớ. */
   const setLang = useCallback((code) => {
     if (!LANGS.some((item) => item.code === code)) return;
     setLangState(code);
+  }, []);
+
+  /* Đặt ngôn ngữ chính: đổi ngay và ghi nhớ cho lần mở sau. */
+  const setPrimaryLang = useCallback((code) => {
+    const value = primaryOf(code);
+    if (!value) return;
+    setLangState(value);
+    setPrimaryState(value);
     try {
-      localStorage.setItem(STORAGE_KEY, code);
+      localStorage.setItem(STORAGE_KEY, value);
+    } catch {
+      /* bỏ qua */
+    }
+  }, []);
+
+  /* Tài khoản chưa đặt ngôn ngữ chính: quay về mặc định (tiếng Trung). */
+  const clearPrimaryLang = useCallback(() => {
+    setPrimaryState('');
+    setLangState(DEFAULT_LANG);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
     } catch {
       /* bỏ qua */
     }
@@ -1747,7 +1842,10 @@ export function I18nProvider({ children }) {
 
   const t = useCallback((key, params) => translate(lang, key, params), [lang]);
 
-  const value = useMemo(() => ({ lang, setLang, t }), [lang, setLang, t]);
+  const value = useMemo(
+    () => ({ lang, primaryLang, setLang, setPrimaryLang, clearPrimaryLang, t }),
+    [lang, primaryLang, setLang, setPrimaryLang, clearPrimaryLang, t],
+  );
 
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
 }

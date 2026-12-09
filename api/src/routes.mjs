@@ -1,17 +1,19 @@
 import { Router } from 'express';
 
-import { requireAuth } from './auth.mjs';
+import { requireAuth, requireWrite } from './auth.mjs';
 import { getPoDetail, getPoList, searchGoodsTypes } from './po-service.mjs';
 import { buildPoWorkbook } from './po-export.mjs';
 import {
   MIN_PASSWORD_LENGTH,
   checkStoredPassword,
   getUserGroups,
+  getUserLang,
   getUserRacks,
   getUserShelf,
   hasCustomPassword,
   setPassword,
   setUserGroups,
+  setUserLang,
   setUserRacks,
   setUserShelf,
   sanitizeShelf,
@@ -21,6 +23,8 @@ import { config, useDatabase } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
 import { getWarehouse, placeEntries, placementsByKey, removeEntries, setSlotFill } from './warehouse.mjs';
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
+import { warmReceipts } from './dashboard-receipts.mjs';
+import { warmStock } from './dashboard-stock.mjs';
 import { getKpiDetail, getKpiSummary } from './kpi.mjs';
 
 /**
@@ -70,7 +74,7 @@ apiRouter.get('/me/groups', async (req, res, next) => {
 });
 
 /** Lưu cấu hình nhóm mã cho tài khoản đang đăng nhập. */
-apiRouter.put('/me/groups', async (req, res, next) => {
+apiRouter.put('/me/groups', requireWrite, async (req, res, next) => {
   try {
     const groups = await saveGroupsOf(req.user, req.body?.groups ?? []);
     res.json({ groups });
@@ -80,7 +84,7 @@ apiRouter.put('/me/groups', async (req, res, next) => {
 });
 
 /** Đổi mật khẩu của tài khoản đang đăng nhập. */
-apiRouter.post('/me/password', async (req, res, next) => {
+apiRouter.post('/me/password', requireWrite, async (req, res, next) => {
   const username = req.user.username;
   const current = String(req.body?.currentPassword ?? '');
   const password = String(req.body?.newPassword ?? '');
@@ -156,7 +160,7 @@ apiRouter.get('/warehouse/f3/slots', async (req, res, next) => {
 });
 
 /** Lên kệ thêm PO / bỏ PO khỏi kệ trong cùng một lần gọi. */
-apiRouter.put('/me/shelf', (req, res) => {
+apiRouter.put('/me/shelf', requireWrite, (req, res) => {
   const rawAdd = Array.isArray(req.body?.add) ? req.body.add : [];
   const removeKeys = new Set(
     (Array.isArray(req.body?.remove) ? req.body.remove : [])
@@ -191,13 +195,28 @@ apiRouter.get('/me/racks', async (req, res, next) => {
 });
 
 /** Lưu danh sách dãy kệ mình quản lý. */
-apiRouter.put('/me/racks', async (req, res, next) => {
+apiRouter.put('/me/racks', requireWrite, async (req, res, next) => {
   try {
     const racks = await saveRacksOf(req.user, req.body?.racks ?? []);
     res.json({ racks });
   } catch (error) {
     next(error);
   }
+});
+
+/** Ngôn ngữ chính của tài khoản: '' = chưa đặt (giao diện mặc định tiếng Trung). */
+apiRouter.get('/me/lang', (req, res) => {
+  res.json({ lang: getUserLang(req.user.username) });
+});
+
+/** Đặt ngôn ngữ chính — lần đăng nhập sau (và máy khác) dùng đúng ngôn ngữ này. */
+apiRouter.put('/me/lang', requireWrite, (req, res) => {
+  const code = String(req.body?.lang ?? '').toLowerCase();
+  if (!['vi', 'en', 'zh'].includes(code)) {
+    res.status(400).json({ error: { code: 'BAD_LANG', message: 'Ngôn ngữ không hợp lệ' } });
+    return;
+  }
+  res.json({ lang: setUserLang(req.user.username, code) });
 });
 
 /** Kho F3: sơ đồ kệ + hàng đang nằm trên từng ô. */
@@ -210,22 +229,31 @@ apiRouter.get('/warehouse/f3', async (req, res, next) => {
   }
 });
 
-/** Dashboard quản lý kho: 6 thẻ số liệu + 3 biểu đồ (hiện dùng số liệu trong Excel). */
-apiRouter.get('/dashboard', (req, res) => {
-  res.json(getDashboard());
+/** Dashboard quản lý kho: 6 thẻ số liệu + 3 biểu đồ.
+    "PO nhận theo tháng" và "Chi tiết nhập hàng" lấy thẳng từ ERP, phần còn lại từ file Excel. */
+apiRouter.get('/dashboard', async (req, res, next) => {
+  try {
+    res.json(await getDashboard());
+  } catch (err) {
+    next(err);
+  }
 });
 
 /** Một trang của bảng chi tiết nhập hàng / tồn kho (có tìm kiếm). */
-apiRouter.get('/dashboard/detail', (req, res) => {
+apiRouter.get('/dashboard/detail', async (req, res, next) => {
   const type = req.query.type === 'stock' ? 'stock' : 'receipts';
-  res.json(getDetail(type, {
-    q: req.query.q ?? '',
-    page: req.query.page,
-    pageSize: req.query.pageSize,
-    month: req.query.month ?? '',
-    matType: req.query.matType ?? '',
-    matGroup: req.query.matGroup ?? '',
-  }));
+  try {
+    res.json(await getDetail(type, {
+      q: req.query.q ?? '',
+      page: req.query.page,
+      pageSize: req.query.pageSize,
+      month: req.query.month ?? '',
+      matType: req.query.matType ?? '',
+      matGroup: req.query.matGroup ?? '',
+    }));
+  } catch (err) {
+    next(err);
+  }
 });
 
 /** Bốn con số KPI của dashboard, tính từ dữ liệu mua hàng thật trong ERP. */
@@ -268,6 +296,14 @@ apiRouter.get('/dashboard/kpi', async (req, res, next) => {
    cũng không phải chờ câu truy vấn nặng. Lỗi thì bỏ qua, lần mở sau sẽ tính lại. */
 setTimeout(() => { if (sqlData()) refreshKpi(); }, 4000);
 
+/* Nạp trước bảng "Chi tiết nhập hàng" (6 tháng, ~18 nghìn dòng) để lần mở dashboard
+   đầu tiên có số ngay, không phải chờ ERP. */
+setTimeout(() => { if (sqlData()) warmReceipts(); }, 6000);
+
+/* Nạp trước "Giá trị tồn kho theo năm" (chỉ 24 con số) — chạy sau cùng cho khỏi tranh
+   đường truy vấn nặng của hai việc trên lúc máy chủ vừa bật. */
+setTimeout(() => { if (sqlData()) warmStock(); }, 8000);
+
 /** Bảng chi tiết mở ra khi bấm một thẻ KPI (tồn kho / giao sớm / tồn > 1 tháng / sắp về). */
 apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {
   /* Chế độ dữ liệu mẫu: không có bảng chi tiết (bảng này tính từ ERP thật). */
@@ -288,7 +324,7 @@ apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {
 });
 
 /** Xếp một nhóm PO lên một ô kệ của kho F3 (một lần cho cả nhóm). */
-apiRouter.put('/warehouse/f3/place', async (req, res) => {
+apiRouter.put('/warehouse/f3/place', requireWrite, async (req, res) => {
   try {
     const result = await placeEntries(req.body?.loc, req.body?.entries, req.user.username, req.body?.on);
     // PO vừa lên kệ cũng được ghi vào "kệ của tôi" để xem lại nhanh trong danh sách PO.
@@ -318,7 +354,7 @@ apiRouter.put('/warehouse/f3/place', async (req, res) => {
 });
 
 /** Bỏ hàng khỏi ô kệ. */
-apiRouter.put('/warehouse/f3/remove', async (req, res, next) => {
+apiRouter.put('/warehouse/f3/remove', requireWrite, async (req, res, next) => {
   try {
     const result = await removeEntries(req.body?.loc, req.body?.keys);
     const warehouse = await getWarehouse();
@@ -329,7 +365,7 @@ apiRouter.put('/warehouse/f3/remove', async (req, res, next) => {
 });
 
 /** Mức độ đầy (%) của một ô kệ — người quản lý tự ước lượng. */
-apiRouter.put('/warehouse/f3/fill', async (req, res) => {
+apiRouter.put('/warehouse/f3/fill', requireWrite, async (req, res) => {
   try {
     const result = await setSlotFill(req.body?.loc, req.body?.pct, req.user.username);
     res.json(result);
@@ -357,6 +393,10 @@ apiRouter.get('/po-list', async (req, res, next) => {
       sortDir: req.query.sortDir,
       shelf: onShelf,
       userShelf: onShelf ? getUserShelf(req.user.username) : [],
+      // Danh sách thường: bỏ các PO đã nằm trên kệ kho (vẫn xem được ở mục "Kệ PO").
+      placedKeys: onShelf ? null : new Set((await placementsByKey()).keys()),
+      // Nút "PO chưa về đủ": chỉ giữ dòng có số tạm nhập < số lượng đặt.
+      shortage: req.query.short === '1',
     });
     res.json(result);
   } catch (error) {
@@ -376,6 +416,7 @@ apiRouter.get('/po-export', async (req, res, next) => {
       lang: req.query.lang ?? 'vi',
       shelf: onShelf,
       userShelf: onShelf ? getUserShelf(req.user.username) : [],
+      shortage: req.query.short === '1',
     });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);

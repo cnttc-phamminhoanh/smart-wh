@@ -145,7 +145,11 @@ const isOverdue = (row) => {
   return Boolean(promised && today && promised < today);
 };
 
-const buildStats = (rows) => {  const statusCounts = {};
+/** PO chưa về đủ số lượng: số tạm nhập (đã gộp các phiếu) nhỏ hơn số lượng đặt. */
+const isShortage = (row) => Number(row.temp_rcv_qty ?? 0) < Number(row.po_qty ?? 0);
+
+const buildStats = (rows) => {
+  const statusCounts = {};
   let totalQty = 0;
   let receivedQty = 0;
   let failQty = 0;
@@ -161,7 +165,8 @@ const buildStats = (rows) => {  const statusCounts = {};
     receivedQty += Number(row.temp_rcv_qty ?? 0);
     failQty += Number(row.total_fail_qty ?? 0);
     if (isOverdue(row)) lateCount += 1;
-    if (status === 'Dang doi kiem IQC') {
+    // Bản SQL 12/2026 gộp bước IQC còn một trạng thái duy nhất: 'Kiểm IQC'.
+    if (status === 'Dang doi kiem IQC' || status === 'Kiểm IQC') {
       iqcCount += 1;
       pendingValueUsd += Number(row.temp_rcv_usd ?? 0);
     }
@@ -355,6 +360,10 @@ const parseShelfKey = (key) => {
   return { poNo, poId, matNo };
 };
 
+/** Khoá PO đúng như bảng wh_placements dùng: po_no|po_id|mat_no. */
+const keyOfRow = (row) =>
+  `${String(row?.po_no ?? '').trim()}|${String(row?.po_id ?? '').trim()}|${String(row?.mat_no ?? '').trim()}`;
+
 // Số truy vấn chi tiết chạy song song khi mở kệ (kệ thường vài chục PO).
 const SHELF_PARALLEL = 6;
 
@@ -403,6 +412,10 @@ export const getPoList = async ({
   sortDir = 'asc',
   shelf = false,
   userShelf = [],
+  /* Khoá các PO đã nằm trên kệ kho — không hiện lại trong danh sách PO nữa. */
+  placedKeys = null,
+  /* Chỉ lấy PO chưa về đủ số lượng (tạm nhập < số lượng đặt). */
+  shortage = false,
 } = {}) => {
   const groups = sanitizeGroups(userGroups);
   const keyword = String(q ?? '').trim().slice(0, 60);
@@ -419,7 +432,8 @@ export const getPoList = async ({
     const needle = keyword.toLowerCase();
     const typeNeedle = typeWord.toLowerCase();
     const filtered = shelfRows.filter(
-      (row) => matchItemType(row, typeNeedle) && matchText(row, needle) && matchNcc(row, nccKey),
+      (row) => matchItemType(row, typeNeedle) && matchText(row, needle) && matchNcc(row, nccKey)
+        && (!shortage || isShortage(row)),
     );
     const direction = sortDirection === 'ASC' ? 1 : -1;
     const ordered = [...filtered].sort((a, b) => {
@@ -471,8 +485,13 @@ export const getPoList = async ({
       cacheStore(cacheKey, entry);
     }
 
+    const visible = placedKeys && placedKeys.size
+      ? entry.rows.filter((row) => !placedKeys.has(keyOfRow(row)))
+      : entry.rows;
+    const shown = shortage ? visible.filter(isShortage) : visible;
+
     const direction = sortDirection === 'ASC' ? 1 : -1;
-    const ordered = [...entry.rows].sort((a, b) => {
+    const ordered = [...shown].sort((a, b) => {
       const result = compareRows(sortColumn, direction)(a, b);
       if (result !== 0) return result;
       // Cùng giá trị thì PO số lớn lên trước, giống ORDER BY ... , b.po_no DESC của SQL.
@@ -482,7 +501,7 @@ export const getPoList = async ({
     const offset = (currentPage - 1) * size;
     const pageRows = ordered.slice(offset, offset + size);
 
-    const stats = buildStats(entry.rows);
+    const stats = buildStats(shown);
 
     return {
       mode: 'sql',
@@ -510,7 +529,9 @@ export const getPoList = async ({
         && matchNcc(row, nccKey)
         && (allDates || matchWindow(row, window)),
     )
-    .map(normalizeRow);
+    .map(normalizeRow)
+    .filter((row) => !(placedKeys && placedKeys.size) || !placedKeys.has(keyOfRow(row)))
+    .filter((row) => !shortage || isShortage(row));
 
   const direction = sortDirection === 'ASC' ? 1 : -1;
   const sorted = [...filtered].sort((a, b) => {
@@ -551,6 +572,7 @@ export const getPoRowsForExport = async ({
   ncc = '',
   shelf = false,
   userShelf = [],
+  shortage = false,
 } = {}) => {
   const groups = sanitizeGroups(userGroups);
   const keyword = String(q ?? '').trim().slice(0, 60);
@@ -561,7 +583,8 @@ export const getPoRowsForExport = async ({
     const needle = keyword.toLowerCase();
     const typeNeedle = typeWord.toLowerCase();
     return (await getShelfRows(userShelf))
-      .filter((row) => matchItemType(row, typeNeedle) && matchText(row, needle) && matchNcc(row, nccKey))
+      .filter((row) => matchItemType(row, typeNeedle) && matchText(row, needle) && matchNcc(row, nccKey)
+        && (!shortage || isShortage(row)))
       .sort((a, b) => String(a.mat_no).localeCompare(String(b.mat_no))
         || String(b.po_no).localeCompare(String(a.po_no))
         || Number(a.po_id ?? 0) - Number(b.po_id ?? 0));
@@ -579,7 +602,8 @@ export const getPoRowsForExport = async ({
       `SELECT b.* FROM (${baseSql}) b ${where} ORDER BY b.mat_no ASC, b.po_no DESC, b.po_id ASC`,
       params,
     );
-    return rows.map(normalizeRow);
+    const normalized = rows.map(normalizeRow);
+    return shortage ? normalized.filter(isShortage) : normalized;
   }
 
   const needle = keyword.toLowerCase();
@@ -593,6 +617,7 @@ export const getPoRowsForExport = async ({
         && (allDates || matchWindow(row, window)),
     )
     .map(normalizeRow)
+    .filter((row) => !shortage || isShortage(row))
     .sort((a, b) => String(a.mat_no).localeCompare(String(b.mat_no))
       || String(b.po_no).localeCompare(String(a.po_no))
       || Number(a.po_id ?? 0) - Number(b.po_id ?? 0));

@@ -55,6 +55,13 @@ const STATUS_MAP = [
     emoji: '⏳',
   },
   {
+    match: ['kiem iqc'],
+    labelKey: 'status.iqc',
+    shortKey: 'status.iqcShort',
+    tone: 'amber',
+    emoji: '⏳',
+  },
+  {
     match: ['da kiem iqc', 'da kiem tra iqc'],
     labelKey: 'status.iqcChecked',
     shortKey: 'status.iqcCheckedShort',

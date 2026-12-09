@@ -98,7 +98,7 @@ const EMPTY_CELLS = [];
  * khu G (kệ sắt dự phòng) nằm dưới. Mỗi dãy là một thẻ, bấm để mở ra xem từng ô,
  * bấm lần nữa để thu gọn cho gọn trang. Không phóng to / thu nhỏ.
  */
-export default function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db' }) {
+export default function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = null }) {
   /* Hom nay (theo may nguoi dung) de biet o nao chi dang giu truoc cho hang chua ve. */
   const todayIso = (() => {
     const now = new Date();
@@ -158,6 +158,25 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [openLoc]);
+
+  /**
+   * Sau khi xếp hàng xong, trang chủ chuyển sang đây kèm `focus = { loc, n }`:
+   * mở đúng dãy kệ, mở ngăn kéo của ô đó để người dùng đặt luôn mức đầy.
+   * `n` tăng mỗi lần xếp nên xếp lại cùng một ô vẫn mở lại được.
+   */
+  const handledFocus = useRef('');
+  useEffect(() => {
+    if (!focus?.loc || !data) return;
+    const token = `${focus.loc}#${focus.n ?? 0}`;
+    if (handledFocus.current === token) return;
+    handledFocus.current = token;
+    const cell = (data.layout?.map?.cells ?? []).find((item) => item.loc === focus.loc);
+    if (cell) setOpenRacks((current) => new Set([...current, cell.rack]));
+    setOpenLoc(focus.loc);
+    requestAnimationFrame(() => {
+      if (cell) document.getElementById(`wp-rack-${cell.rack}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    });
+  }, [focus, data]);
 
   const slots = data?.slots ?? {};
   const fill = data?.fill ?? {};
@@ -740,6 +759,14 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
                     </span>
                   )}
                   {entry.qty != null && <span className="wh-item-qty">{formatNumber(entry.qty)} {entry.unit}</span>}
+                  <span className="wh-item-detail">
+                    {[
+                      entry.rolls != null ? `${formatNumber(entry.rolls)} ${t('wh.rollQty')}` : null,
+                      entry.boxes != null ? `${formatNumber(entry.boxes)} ${t('wh.boxQty')}` : null,
+                      entry.color || null,
+                      entry.note || null,
+                    ].filter(Boolean).join(' · ') || t('wh.detailDash')}
+                  </span>
                   <button
                     type="button"
                     className="wh-item-remove"

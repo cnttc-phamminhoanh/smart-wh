@@ -33,6 +33,7 @@ const COLUMNS = [
 const STATUS_LABELS = {
   vi: {
     'Dang doi kiem IQC': 'Lô hàng đợi kiểm IQC',
+    'Kiểm IQC': 'Kiểm IQC',
     'Da kiem IQC': 'Đã kiểm IQC',
     'Hang chua ve nha may': 'PO chưa về',
     'Da nhap ho chinh thuc': 'Đã nhập kho chính thức',
@@ -44,6 +45,7 @@ const STATUS_LABELS = {
   },
   en: {
     'Dang doi kiem IQC': 'Shipments awaiting IQC',
+    'Kiểm IQC': 'IQC check',
     'Da kiem IQC': 'IQC checked',
     'Hang chua ve nha may': 'PO not received',
     'Da nhap ho chinh thuc': 'Officially imported',
@@ -55,6 +57,7 @@ const STATUS_LABELS = {
   },
   zh: {
     'Dang doi kiem IQC': '待 IQC 批次',
+    'Kiểm IQC': 'IQC 检验',
     'Da kiem IQC': '已检 IQC',
     'Hang chua ve nha may': '未到货 PO',
     'Da nhap ho chinh thuc': '已正式入库',
@@ -88,9 +91,10 @@ export const buildPoWorkbook = async ({
   lang = 'vi',
   shelf = false,
   userShelf = [],
+  shortage = false,
 } = {}) => {
   const language = ['vi', 'en', 'zh'].includes(String(lang)) ? String(lang) : 'vi';
-  const rows = await getPoRowsForExport({ userGroups, q, type, ncc, shelf, userShelf });
+  const rows = await getPoRowsForExport({ userGroups, q, type, ncc, shelf, userShelf, shortage });
 
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Smart WH';

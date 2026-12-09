@@ -21,6 +21,12 @@ function BootScreen() {
 }
 
 export default function App() {
+  const { setPrimaryLang, clearPrimaryLang } = useI18n();
+  /* Áp ngôn ngữ chính của tài khoản; chưa đặt thì quay về mặc định (tiếng Trung). */
+  const applyUserLang = (value) => {
+    if (value === 'vi' || value === 'en' || value === 'zh') setPrimaryLang(value);
+    else clearPrimaryLang();
+  };
   const [status, setStatus] = useState('loading');
   const [session, setSession] = useState(null);
 
@@ -30,6 +36,7 @@ export default function App() {
       .then((result) => {
         if (!active) return;
         setSession(result);
+        applyUserLang(result?.lang ?? result?.user?.lang);
         setStatus('ready');
       })
       .catch(() => {
@@ -54,6 +61,7 @@ export default function App() {
       <LoginPage
         onLogin={(result) => {
           setSession(result);
+          applyUserLang(result?.lang ?? result?.user?.lang);
           setStatus('ready');
         }}
       />

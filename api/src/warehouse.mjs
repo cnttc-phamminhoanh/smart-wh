@@ -111,6 +111,28 @@ const dateColReady = async () => {
   return dateCol;
 };
 
+/**
+ * 4 cột chi tiết (số cuộn, số thùng, màu sắc, ghi chú) được thêm bằng
+ * api/sql/setup/16-placement-details.sql. Chưa chạy script thì app vẫn chạy,
+ * chỉ là không lưu / không đọc được mấy trường này.
+ */
+let detailCols = null;
+let detailCheckedAt = 0;
+const detailColsReady = async () => {
+  if (detailCols === true) return true;
+  if (detailCols === false && Date.now() - detailCheckedAt < 60000) return false;
+  detailCheckedAt = Date.now();
+  try {
+    const rows = await query(`SELECT COL_LENGTH(N'swh.wh_placements', N'roll_qty') AS len`);
+    detailCols = Number(rows[0]?.len ?? 0) > 0;
+  } catch {
+    detailCols = false;
+  }
+  return detailCols;
+};
+
+const DETAIL_COLS = 'roll_qty, box_qty, color, note';
+
 const isoDay = (value) => {
   if (!value) return '';
   if (value instanceof Date) return value.toISOString().slice(0, 10);
@@ -147,6 +169,10 @@ const rowToEntry = (row) => ({
   mat_name: row.mat_name ?? '',
   qty: row.qty === null || row.qty === undefined ? null : Number(row.qty),
   unit: row.unit ?? '',
+  rolls: row.roll_qty === null || row.roll_qty === undefined ? null : Number(row.roll_qty),
+  boxes: row.box_qty === null || row.box_qty === undefined ? null : Number(row.box_qty),
+  color: row.color ?? '',
+  note: row.note ?? '',
   at: row.placed_at instanceof Date ? row.placed_at.toISOString() : row.placed_at,
   on: isoDay(row.placed_on) || isoDay(row.placed_at),
   by: row.placed_by ?? '',
@@ -154,8 +180,9 @@ const rowToEntry = (row) => ({
 
 const sqlSlots = async () => {
   const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date)';
+  const detail = (await detailColsReady()) ? `, ${DETAIL_COLS}` : '';
   const rows = await query(`
-    SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by
+    SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${detail}
     FROM swh.wh_placements
     WHERE warehouse = @w
     ORDER BY loc, placed_at DESC`, { w: WAREHOUSE });
@@ -220,6 +247,13 @@ const writeStore = ({ f3, fill }) => {
 
 const cleanText = (value, max = 160) => String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 
+/** Số lượng nhập tay (cuộn / thùng): bỏ trống thì null, có nhập thì phải là số không âm. */
+const asQty = (value) => {
+  if (value === null || value === undefined || value === '') return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
+};
+
 const assertLoc = (rawLoc) => {
   const code = cleanText(rawLoc, 40).toUpperCase();
   if (!allLocCodes().has(code)) {
@@ -249,6 +283,10 @@ const sanitizeEntry = (raw, username, placedOn = '') => {
     mat_name: cleanText(entry.mat_name, 300),
     qty: Number.isFinite(Number(entry.qty)) ? Number(entry.qty) : null,
     unit: cleanText(entry.unit, 20),
+    rolls: asQty(entry.rolls),
+    boxes: asQty(entry.boxes),
+    color: cleanText(entry.color, 50),
+    note: cleanText(entry.note, 200),
     at: new Date().toISOString(),
     on: placedOn || '',
     by: cleanText(username, 60),
@@ -367,11 +405,21 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
     { w: WAREHOUSE, loc: code, keys: keysJson });
 
     const hasDate = await dateColReady();
+    const hasDetail = await detailColsReady();
+    const detailInsert = hasDetail ? `, ${DETAIL_COLS}` : '';
+    const detailSelect = hasDetail ? ', j.roll_qty, j.box_qty, j.color, j.note' : '';
+    const detailJson = hasDetail
+      ? `,
+        roll_qty  decimal(18,3) '$.rolls',
+        box_qty   decimal(18,3) '$.boxes',
+        color     varchar(50)  '$.color',
+        note      nvarchar(200) '$.note'`
+      : '';
     try {
       await query(`
       INSERT INTO swh.wh_placements
-        (warehouse, loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_by, placed_at${hasDate ? ', placed_on' : ''})
-      SELECT @w, @loc, j.entry_key, j.po_no, j.po_id, j.mat_no, j.mat_name, j.qty, j.unit, @by, sysutcdatetime()${hasDate ? ', j.placed_on' : ''}
+        (warehouse, loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_by, placed_at${hasDate ? ', placed_on' : ''}${detailInsert})
+      SELECT @w, @loc, j.entry_key, j.po_no, j.po_id, j.mat_no, j.mat_name, j.qty, j.unit, @by, sysutcdatetime()${hasDate ? ', j.placed_on' : ''}${detailSelect}
       FROM OPENJSON(@rows) WITH (
         entry_key varchar(200) '$.key',
         po_no     varchar(80)  '$.po_no',
@@ -380,7 +428,7 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
         mat_name  nvarchar(300) '$.mat_name',
         qty       decimal(18,3) '$.qty',
         unit      varchar(20)  '$.unit',
-        placed_on date         '$.on'
+        placed_on date         '$.on'${detailJson}
       ) j`,
       { w: WAREHOUSE, loc: code, rows: rowsJson, by: cleanText(username, 60) });
     } catch (error) {
@@ -408,7 +456,7 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
     { w: WAREHOUSE, loc: code, max: MAX_ENTRIES_PER_SLOT });
 
     const rows = await query(`
-      SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by
+      SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${hasDetail ? `, ${DETAIL_COLS}` : ''}
       FROM swh.wh_placements
       WHERE warehouse = @w AND loc = @loc
       ORDER BY placed_at DESC`, { w: WAREHOUSE, loc: code });
@@ -457,8 +505,9 @@ export const removeEntries = async (rawLoc, rawKeys) => {
     let items = [];
     if (code) {
       const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date)';
+      const detail = (await detailColsReady()) ? `, ${DETAIL_COLS}` : '';
       const rows = await query(`
-        SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by
+        SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${detail}
         FROM swh.wh_placements
         WHERE warehouse = @w AND loc = @loc
         ORDER BY placed_at DESC`, { w: WAREHOUSE, loc: code });

@@ -13,6 +13,13 @@ const LANE_SPLIT = 16;
 
 const shortLoc = (loc) => String(loc ?? '').replace(/^GIF3-/, '');
 const shelfKeyOf = (row) => `${row.po_no}|${row.po_id}|${row.mat_no}`;
+/* Bốn thông tin nhập tay cho mỗi PO khi lên kệ. Bỏ trống thì nơi khác hiện "-". */
+const DETAIL_FIELDS = [
+  { field: 'rolls', labelKey: 'wh.rollQty', mode: 'decimal' },
+  { field: 'boxes', labelKey: 'wh.boxQty', mode: 'decimal' },
+  { field: 'color', labelKey: 'wh.color', mode: 'text' },
+  { field: 'note', labelKey: 'wh.note', mode: 'text' },
+];
 
 /**
  * Danh sách chọn ô cho từng PO — <select> gốc không style được danh sách xổ xuống,
@@ -135,6 +142,8 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
   const [fixedLoc, setFixedLoc] = useState({});
   /** PO thứ mấy → các ô cộng thêm (một PO có thể cần nhiều ô nếu hàng về nhiều). */
   const [extraSlots, setExtraSlots] = useState({});
+  /** PO thứ mấy → số cuộn / số thùng / màu sắc / ghi chú người dùng nhập. */
+  const [details, setDetails] = useState({});
   /** Dãy kệ người dùng khai báo trong mục tài khoản — gợi ý sẽ ưu tiên các dãy này. */
   const [myRacks, setMyRacks] = useState([]);
   const [openRacks, setOpenRacks] = useState(() => new Set());
@@ -519,6 +528,10 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
             mat_name: row.mat_name,
             qty: row.po_qty,
             unit: row.unit,
+            rolls: details[index]?.rolls ?? '',
+            boxes: details[index]?.boxes ?? '',
+            color: details[index]?.color ?? '',
+            note: details[index]?.note ?? '',
           });
         });
       });
@@ -799,47 +812,65 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
                             });
                           }}
                         />
+                        {added.map((extra) => (
+                          <span className="pk-po-chip" key={extra}>
+                            #{picked.indexOf(extra) + 1} · {shortLoc(extra)}
+                            <button
+                              type="button"
+                              aria-label={t('wh.remove')}
+                              onClick={() => {
+                                setTouched(true);
+                                setExtraSlots((current) => {
+                                  const kept = (current[index] ?? []).filter((item) => item !== extra);
+                                  const copy = { ...current };
+                                  if (kept.length) copy[index] = kept;
+                                  else delete copy[index];
+                                  return copy;
+                                });
+                              }}
+                            >
+                              <X size={9} />
+                            </button>
+                          </span>
+                        ))}
+                        <SlotSelect
+                          variant="add"
+                          value={-1}
+                          ariaLabel={t('wh.addSlot')}
+                          options={freeChoices}
+                          onChange={(slotIndex) => {
+                            const extra = picked[slotIndex];
+                            if (!extra) return;
+                            setTouched(true);
+                            setExtraSlots((current) => {
+                              const list = current[index] ?? [];
+                              if (list.includes(extra)) return current;
+                              return { ...current, [index]: [...list, extra] };
+                            });
+                          }}
+                        />
                       </div>
                     )}
                     {picked.length > 0 && (
-                      <div className="pk-po-more">
-                        {added.map((extra) => (
-                        <span className="pk-po-chip" key={extra}>
-                          #{picked.indexOf(extra) + 1} · {shortLoc(extra)}
-                          <button
-                            type="button"
-                            aria-label={t('wh.remove')}
-                            onClick={() => {
-                              setTouched(true);
-                              setExtraSlots((current) => {
-                                const kept = (current[index] ?? []).filter((item) => item !== extra);
-                                const copy = { ...current };
-                                if (kept.length) copy[index] = kept;
-                                else delete copy[index];
-                                return copy;
-                              });
-                            }}
-                          >
-                            <X size={9} />
-                          </button>
-                        </span>
-                      ))}
-                      <SlotSelect
-                        variant="add"
-                        value={-1}
-                        ariaLabel={t('wh.addSlot')}
-                        options={freeChoices}
-                        onChange={(slotIndex) => {
-                          const extra = picked[slotIndex];
-                          if (!extra) return;
-                          setTouched(true);
-                          setExtraSlots((current) => {
-                            const list = current[index] ?? [];
-                            if (list.includes(extra)) return current;
-                            return { ...current, [index]: [...list, extra] };
-                          });
-                        }}
-                      />
+                      <div className="pk-po-detail">
+                        {DETAIL_FIELDS.map(({ field, labelKey, mode }) => (
+                          <label className="pk-detail-field" key={field}>
+                            <span>{t(labelKey)}</span>
+                            <input
+                              value={details[index]?.[field] ?? ''}
+                              inputMode={mode}
+                              placeholder={t('wh.detailDash')}
+                              aria-label={t(labelKey)}
+                              onChange={(event) => {
+                                const value = event.target.value;
+                                setDetails((current) => ({
+                                  ...current,
+                                  [index]: { ...(current[index] ?? {}), [field]: value },
+                                }));
+                              }}
+                            />
+                          </label>
+                        ))}
                       </div>
                     )}
                     {moved && oldLoc && (
