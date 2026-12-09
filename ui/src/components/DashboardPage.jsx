@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle, ArrowDownToLine, Clock, Package, RefreshCw, Search, Truck, Wallet,
@@ -10,27 +10,57 @@ import { useI18n } from '../lib/i18n.jsx';
 import useAutoRefresh from '../lib/useAutoRefresh.js';
 import { formatCompact, formatDate, formatNumber, formatPercent, formatUsd } from '../lib/format.js';
 
-/** Bốn thẻ KPI bấm được để mở bảng chi tiết (dữ liệu mua hàng thật trong ERP). */
-const KPI_DETAIL_IDS = ['stock', 'early', 'aged', 'incoming'];
+/**
+ * Năm thẻ KPI bấm được: mỗi thẻ mở bảng chi tiết lấy đúng nguồn dữ liệu của thẻ đó
+ * (tồn kho / tồn > 1 tháng → bi_stock; giao sớm, sắp về → phiếu mua hàng; fail → kho 154
+ * + snapshot tháng trước) nên tổng của bảng luôn bằng số trên thẻ.
+ */
+const KPI_DETAIL_IDS = ['stock', 'early', 'aged', 'fail', 'incoming'];
 
-/** Cột của bảng chi tiết: rộng cố định theo px để tiêu đề luôn nằm gọn 1 dòng,
-    riêng "Tên hàng" co giãn theo chỗ trống. Bảng tự cuộn ngang khi cửa sổ hẹp. */
-const KPI_COLUMNS = [
-  { key: 'customer', label: 'db.kpi.col.customer', width: 76 },
-  { key: 'style', label: 'db.kpi.col.style', width: 62 },
-  { key: 'crd', label: 'db.kpi.col.crd', width: 72, date: true },
-  { key: 'matNo', label: 'db.kpi.col.matNo', width: 96, code: true },
-  { key: 'matName', label: 'db.kpi.col.matName' },
-  { key: 'poNo', label: 'db.kpi.col.poNo', width: 104, code: true, po: true },
-  { key: 'amount', label: 'db.kpi.col.amount', width: 82, num: true, money: true },
-  { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 84, num: true },
-  { key: 'rcvDate', label: 'db.kpi.col.rcvDate', width: 88, date: true },
-  { key: 'pmcDate', label: 'db.kpi.col.pmcDate', width: 72, date: true },
-  { key: 'suDate', label: 'db.kpi.col.suDate', width: 90, date: true },
-  { key: 'failPct', label: 'db.kpi.col.failPct', width: 52, num: true },
-  { key: 'earlyDays', label: 'db.kpi.col.early', width: 62, num: true },
-  { key: 'stockDays', label: 'db.kpi.col.aged', width: 82, num: true },
+/** Sáu thẻ KPI lấy số thật từ ERP/BI. */
+const KPI_LIVE_IDS = ['empty', 'stock', 'early', 'aged', 'fail', 'incoming'];
+
+/** Cột của bảng chi tiết: mỗi thẻ có bộ cột riêng, đúng những gì nguồn dữ liệu của thẻ
+    có thể trả về. Rộng cố định theo px để tiêu đề luôn nằm gọn 1 dòng, riêng cột
+    "Mã & tên hàng" co giãn theo chỗ trống. Bảng tự cuộn ngang khi cửa sổ hẹp. */
+const STOCK_KPI_COLUMNS = [
+  { key: 'style', label: 'db.col.style', width: 88 },
+  { key: 'matLot', label: 'db.col.matLot', width: 176, code: true },
+  { key: 'matType', label: 'db.col.matType', width: 96, wrap: true },
+  { key: 'matNoName', label: 'db.col.matNoName', merged: true },
+  { key: 'whDate', label: 'db.col.poWh', width: 100, date: true },
+  { key: 'days', label: 'db.col.days', width: 84, num: true },
+  { key: 'qty', label: 'db.col.qty', width: 96, num: true },
+  { key: 'usd', label: 'db.kpi.col.amount', width: 104, num: true, money: true },
 ];
+
+const KPI_COLUMN_SETS = {
+  /* Tồn kho và tồn > 1 tháng cùng là danh sách lô trong bi_stock. */
+  stock: STOCK_KPI_COLUMNS,
+  aged: STOCK_KPI_COLUMNS,
+  early: [
+    { key: 'style', label: 'db.col.style', width: 88 },
+    { key: 'matNoName', label: 'db.col.matNoName', merged: true },
+    { key: 'poNo', label: 'db.col.po', width: 124, code: true, po: true },
+    { key: 'dueDate', label: 'db.kpi.col.dueDate', width: 100, date: true },
+    { key: 'rcvDate', label: 'db.kpi.col.rcvDate', width: 100, date: true },
+    { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 96, num: true },
+    { key: 'earlyDays', label: 'db.kpi.col.early', width: 78, num: true },
+    { key: 'amount', label: 'db.kpi.col.amount', width: 100, num: true, money: true },
+  ],
+  fail: [
+    { key: 'matNoName', label: 'db.col.matNoName', merged: true },
+    { key: 'matLot', label: 'db.col.matLot', width: 190, code: true },
+    { key: 'qty', label: 'db.kpi.col.qty', width: 100, num: true },
+    { key: 'source', label: 'db.kpi.col.source', width: 170, wrap: true },
+  ],
+  incoming: [
+    { key: 'poNo', label: 'db.col.po', width: 132, code: true, po: true },
+    { key: 'matNoName', label: 'db.col.matNoName', merged: true },
+    { key: 'dueDate', label: 'db.kpi.col.dueDate', width: 108, date: true },
+    { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 104, num: true },
+  ],
+};
 
 /**
  * Màu lát theo năm trong các vòng tròn tồn kho.
@@ -67,6 +97,37 @@ const KPI_ICON = {
 
 const KPI_UNIT = { empty: 'slot', stock: 'usd', early: 'usd', aged: 'usd', fail: 'lot', incoming: 'lot' };
 
+/**
+ * Rê chuột qua lại giữa các biểu đồ: hiện thì ngay, ẩn thì chờ thêm một nhịp.
+ * Nhờ vậy dải thông tin dưới biểu đồ không nhấp nháy (hiện rồi mất rồi hiện) khi
+ * chuột lướt qua khe giữa hai cột / hai vòng tròn.
+ * showDelay > 0 dùng cho khung nổi: phải dừng chuột một chút mới hiện, lướt nhanh thì không.
+ */
+const useHoverTip = ({ showDelay = 0, hideDelay = 110 } = {}) => {
+  const [tip, setTip] = useState(null);
+  const showTimer = useRef(0);
+  const hideTimer = useRef(0);
+  const show = useCallback((value) => {
+    clearTimeout(hideTimer.current);
+    clearTimeout(showTimer.current);
+    if (!showDelay) {
+      setTip(value);
+      return;
+    }
+    showTimer.current = setTimeout(() => setTip(value), showDelay);
+  }, [showDelay]);
+  const hide = useCallback(() => {
+    clearTimeout(showTimer.current);
+    clearTimeout(hideTimer.current);
+    hideTimer.current = setTimeout(() => setTip(null), hideDelay);
+  }, [hideDelay]);
+  useEffect(() => () => {
+    clearTimeout(showTimer.current);
+    clearTimeout(hideTimer.current);
+  }, []);
+  return [tip, show, hide];
+};
+
 /** Nhãn tháng trong dữ liệu Excel là "Tháng 10" — đổi theo ngôn ngữ đang xem. */
 const toMonthName = (raw, t, lang) => {
   const digits = String(raw ?? '').match(/\d+/)?.[0];
@@ -97,15 +158,16 @@ const DETAIL_COLUMNS = {
   ],
 };
 
-/* Bảng tồn kho khi lấy từ ERP (bi_stock): không có cột Style nên bỏ đi và nới các cột còn lại.
+/* Bảng tồn kho khi lấy từ ERP (bi_stock): có cột Style (cust_style) như câu SQL gốc.
    Số lô của ERP dài (ví dụ 250915006-54-G-F189) nên cột Mat Lot. rộng hơn bản Excel. */
 const STOCK_COLUMNS_ERP = [
-  { key: 'matLot', label: 'db.col.matLot', width: '22%' },
+  { key: 'style', label: 'db.col.style', width: '12%' },
+  { key: 'matLot', label: 'db.col.matLot', width: '18%' },
   { key: 'matType', label: 'db.col.matType', width: '11%', wrap: true },
   { key: 'matNoName', label: 'db.col.matNoName', width: '20%', merged: true },
-  { key: 'poWhDate', label: 'db.col.poWh', width: '15%', date: true },
-  { key: 'days', label: 'db.col.days', width: '14%', num: true },
-  { key: 'qty', label: 'db.col.qty', width: '18%', num: true },
+  { key: 'poWhDate', label: 'db.col.poWh', width: '14%', date: true },
+  { key: 'days', label: 'db.col.days', width: '12%', num: true },
+  { key: 'qty', label: 'db.col.qty', width: '13%', num: true },
 ];
 
 /**
@@ -356,20 +418,23 @@ function KpiDetailPanel({ kind, onClose }) {
     return () => { alive = false; };
   }, [kind, term, page]);
 
-  /* Lô sắp về chưa có ngày nhập kho: đổi cột đó thành "Dự kiến về", bỏ 2 cột ngày tồn. */
-  const columns = useMemo(() => {
-    if (kind !== 'incoming') return KPI_COLUMNS;
-    return KPI_COLUMNS
-      .filter((col) => col.key !== 'earlyDays' && col.key !== 'stockDays')
-      .map((col) => (col.key === 'rcvDate'
-        ? { ...col, key: 'dueDate', label: 'db.kpi.col.dueDate' }
-        : col));
-  }, [kind]);
+  /* Mỗi thẻ có bộ cột riêng, khớp với dữ liệu mà API trả về cho thẻ đó. */
+  const columns = useMemo(() => KPI_COLUMN_SETS[kind] ?? KPI_COLUMN_SETS.stock, [kind]);
 
-  /* Nội dung ô có phân tách màu: tiền đậm, số PO tím, % Fail và số ngày là "nhãn" màu
+  /* Nội dung ô có phân tách màu: tiền đậm, số PO tím, % lỗi và số ngày là "nhãn" màu
      để liếc qua là thấy lô nào đáng chú ý. */
   const cellNode = (row, col) => {
     const value = row[col.key];
+    if (col.merged) {
+      const code = row.matNo || '–';
+      const name = row.matName || '–';
+      return (
+        <span className="db-cell-stack" title={`${code} — ${name}`}>
+          <b>{code}</b>
+          <small>{name}</small>
+        </span>
+      );
+    }
     if (col.money) return <b className="db-kpi-amt">{formatUsd(value)}</b>;
     if (col.date) return value ? formatDate(value) : '–';
     if (col.key === 'qtyUnit') {
@@ -392,11 +457,15 @@ function KpiDetailPanel({ kind, onClose }) {
       if (!value) return <span className="db-kpi-nil">–</span>;
       return <span className="db-kpi-pill" data-tone="early">+{formatNumber(value)}</span>;
     }
-    if (col.key === 'stockDays') {
+    if (col.key === 'stockDays' || col.key === 'days') {
       if (value === null || value === undefined) return <span className="db-kpi-nil">–</span>;
       /* Chỉ tô màu khi đã tồn lâu, số nhỏ để chữ thường cho đỡ rối mắt */
       if (value <= 30) return <span className="db-kpi-mute">{formatNumber(value)}</span>;
       return <span className="db-kpi-pill" data-tone={value > 90 ? 'bad' : 'warn'}>{formatNumber(value)}</span>;
+    }
+    if (col.key === 'source') {
+      if (!value) return <span className="db-kpi-nil">–</span>;
+      return <span className="db-kpi-src">{t(`db.kpi.src.${value}`)}</span>;
     }
     if (col.num) return value === null || value === undefined ? <span className="db-kpi-nil">–</span> : formatNumber(value);
     if (!value) return <span className="db-kpi-nil">–</span>;
@@ -494,6 +563,206 @@ function KpiDetailPanel({ kind, onClose }) {
   );
 }
 
+/**
+ * Bảng chi tiết rất nặng (50 dòng × 9 cột, mỗi ô đều định dạng số/ngày).
+ * Bọc memo để rê chuột trên biểu đồ không phải vẽ lại hai bảng này mỗi lần.
+ */
+const DetailTableMemo = memo(DetailTable);
+
+/* Khung "tồn kho theo tháng" rộng/cao cố định để tính chỗ đặt trước khi mở. */
+const TIP_WIDTH = 272;
+const TIP_HEIGHT = 170;
+
+/**
+ * Cụm vòng tròn M1–M6 + dải thông tin cuối thẻ + khung tồn kho theo tháng.
+ * Tách riêng khỏi trang: rê chuột chỉ vẽ lại đúng cụm nhỏ này, không đụng tới
+ * hàng KPI, biểu đồ cột và hai bảng chi tiết phía dưới nên không còn giật.
+ */
+const StockPieList = memo(function StockPieList({
+  groups, months, years, pickYears, yearPick, onPickYear, onPickGroup,
+}) {
+  const { t } = useI18n();
+  const [focus, showFocus, hideFocus] = useHoverTip({ hideDelay: 110 });
+  const [tip, showTip, hideTip] = useHoverTip({ showDelay: 60, hideDelay: 90 });
+
+  const soleYear = (year) => Boolean(yearPick?.years.length === 1 && yearPick.years[0] === year);
+  const yearIndexOf = (year) => years.indexOf(year);
+
+  const hover = (event, group) => {
+    const item = event.currentTarget;
+    const rect = item.getBoundingClientRect();
+    const card = item.closest('.db-card');
+    const cardRect = card?.getBoundingClientRect();
+    const stripRect = card?.querySelector('.db-strip')?.getBoundingClientRect();
+    const gridRect = card?.querySelector('.db-pie-grid')?.getBoundingClientRect();
+    const list = months.get(group.group) ?? new Array(12).fill(0);
+
+    /* Neo mép trên vào đầu lưới vòng tròn để rê sang vòng khác khung đứng yên,
+       và luôn nằm trong thẻ: không tràn lên hàng KPI, không đè dải thông tin. */
+    const minTop = (cardRect?.top ?? 0) + 6;
+    const maxTop = (stripRect?.top ?? cardRect?.bottom ?? window.innerHeight) - 6 - TIP_HEIGHT;
+    let top = (gridRect?.top ?? rect.top) - 2;
+    if (maxTop > minTop) top = Math.min(Math.max(top, minTop), maxTop);
+    else top = Math.max(8, Math.min(top, window.innerHeight - TIP_HEIGHT - 8));
+
+    /* Đặt sang bên cạnh vòng tròn đang trỏ (nửa trái thẻ → sang phải, nửa phải → sang trái). */
+    const minLeft = (cardRect?.left ?? 0) + 6;
+    const maxLeft = (cardRect?.right ?? window.innerWidth) - 6 - TIP_WIDTH;
+    const cardMid = cardRect ? (cardRect.left + cardRect.right) / 2 : window.innerWidth / 2;
+    let left = rect.left + rect.width / 2 <= cardMid
+      ? rect.right + 8
+      : rect.left - TIP_WIDTH - 8;
+    if (maxLeft > minLeft) left = Math.min(Math.max(left, minLeft), maxLeft);
+    else left = Math.min(Math.max(8, left), Math.max(8, window.innerWidth - TIP_WIDTH - 8));
+
+    const payload = {
+      group: group.group,
+      total: group.total,
+      /* Khung tháng chỉ có 12 tháng của năm nay, nên đầu khung phải là tổng của 12 tháng đó
+         (không dùng tổng mọi năm của vòng tròn, tránh hai số lệch nhau). */
+      monthTotal: list.reduce((sum, usd) => sum + (Number(usd) || 0), 0),
+      rows: group.arcs,
+      months: list,
+      max: Math.max(...list, 1),
+      style: { left, top, transform: 'none' },
+    };
+    showFocus(payload);
+    showTip(payload);
+  };
+
+  const leave = () => {
+    hideFocus();
+    hideTip();
+  };
+
+  /* Cuộn trang trong lúc khung tháng đang mở → giấu đi, tránh khung trôi sai chỗ. */
+  useEffect(() => {
+    if (!focus) return undefined;
+    const close = () => {
+      hideTip();
+      hideFocus();
+    };
+    document.addEventListener('scroll', close, true);
+    return () => document.removeEventListener('scroll', close, true);
+  }, [focus, hideTip, hideFocus]);
+
+  return (
+    <>
+      {groups.length === 0 ? (
+        <div className="db-empty">{t('db.empty')}</div>
+      ) : (
+        <div className="db-pie-grid" onMouseLeave={leave}>
+          {groups.map((group) => (
+            <div
+              className={`db-pie-item${focus && focus.group !== group.group ? ' is-dim' : ''}`}
+              key={group.group}
+              role="button"
+              tabIndex={0}
+              title={`${group.group} — ${GROUP_MAT_TYPE[group.group] ?? ''} · ${t('db.chart.pickYear')}`}
+              data-picked={yearPick?.group === group.group ? 'true' : undefined}
+              onMouseEnter={(event) => hover(event, group)}
+              onClick={() => onPickGroup(group.group, pickYears)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  onPickGroup(group.group, pickYears);
+                }
+              }}
+            >
+              <div className="db-pie">
+                <svg viewBox="0 0 44 44" className="db-pie-svg" role="img" aria-label={group.group}>
+                  <circle cx="22" cy="22" r="18" fill="none" stroke="#f4effb" strokeWidth="7" />
+                  {group.arcs.map((row) => {
+                    const index = yearIndexOf(row.year);
+                    return (
+                      <circle
+                        key={row.year}
+                        cx="22"
+                        cy="22"
+                        r="18"
+                        fill="none"
+                        stroke={YEAR_COLOR[index % YEAR_COLOR.length]}
+                        strokeWidth={soleYear(row.year) ? 8.5 : 7}
+                        strokeDasharray={group.arcs.length === 1 ? undefined : `${Math.max(row.arc - 0.8, 0.4)} 113.097`}
+                        strokeDashoffset={-row.offset}
+                        transform="rotate(-90 22 22)"
+                      />
+                    );
+                  })}
+                </svg>
+                <b>{group.group}</b>
+                <small>{GROUP_MAT_TYPE[group.group] ?? ''}</small>
+              </div>
+              <div className="db-pie-years">
+                {group.rows.filter((row) => row.usd > 0).map((row) => {
+                  const index = yearIndexOf(row.year);
+                  return (
+                    <button
+                      key={row.year}
+                      type="button"
+                      className="db-year-btn"
+                      data-aged={index > 0 ? 'true' : undefined}
+                      data-picked={soleYear(row.year) ? 'true' : undefined}
+                      title={`${row.year} — ${GROUP_MAT_TYPE[group.group] ?? ''} · ${t('db.chart.pickYear')}`}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        onPickYear(row.year, group.group);
+                      }}
+                    >
+                      <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
+                      {formatNumber(Math.round(row.usd))}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="db-strip" data-idle={focus ? undefined : 'true'}>
+        {focus && (
+          <>
+            <strong>{focus.group}</strong>
+            {focus.rows.map((row) => {
+              const index = yearIndexOf(row.year);
+              return (
+                <span key={row.year} data-aged={index > 0 ? 'true' : undefined}>
+                  <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
+                  {row.year}
+                  <b>{formatNumber(Math.round(row.usd))}</b>
+                  <em>{row.sharePct.toFixed(1)}%</em>
+                </span>
+              );
+            })}
+          </>
+        )}
+      </div>
+      {tip && createPortal(
+        <div className="db-pie-tip" style={tip.style} role="tooltip">
+          <div className="db-pie-tip-head">
+            <b>{tip.group}</b>
+            <small>{GROUP_MAT_TYPE[tip.group] ?? ''}</small>
+            <strong>${formatNumber(Math.round(tip.monthTotal ?? tip.total))}</strong>
+          </div>
+          <span className="db-pie-tip-sub">{t('db.tip.stockMonthSub')}</span>
+          <div className="db-pie-tip-months">
+            {tip.months.map((usd, index) => (
+              <span className="db-pie-tip-m" key={index} data-zero={usd > 0 ? undefined : 'true'}>
+                <em>{index + 1}</em>
+                <i>
+                  <i style={{ width: `${usd > 0 ? Math.max(4, (usd / tip.max) * 100) : 0}%` }} />
+                </i>
+                <b>{usd > 0 ? formatNumber(Math.round(usd)) : '–'}</b>
+              </span>
+            ))}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </>
+  );
+});
+
 export default function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
   const { t, lang } = useI18n();
   const [data, setData] = useState(null);
@@ -552,8 +821,10 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
   }, [tick, dataMode]);
 
   // Dải chi tiết dưới biểu đồ, đổi theo cột / vòng tròn đang rê chuột
-  const [barTip, setBarTip] = useState(null);
-  const [pieTip, setPieTip] = useState(null);
+  const [barTip, showBarTip, hideBarTip] = useHoverTip();
+  /* Hai lớp trạng thái cho cùng một lần rê:
+     - pieFocus: đổi ngay, cho dải thông tin cuối biểu đồ (chữ hiện tức thì)
+     - pieTip: chờ 80ms mới hiện khung tháng, để lướt nhanh qua các vòng không bật khung */
   // Tháng đang bấm ở biểu đồ "PO nhận theo tháng" — bảng Chi tiết nhập hàng chạy theo tháng đó
   const [monthPick, setMonthPick] = useState(null);
 
@@ -571,8 +842,9 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
       : { key, label: toMonthName(item.label, t, lang) }));
   };
 
-  const receipts = data?.monthlyReceipts ?? [];
-  const stockYear = data?.stockByYear ?? [];
+  /* Giữ nguyên tham chiếu giữa các lần vẽ để rê chuột không tính lại biểu đồ. */
+  const receipts = useMemo(() => data?.monthlyReceipts ?? [], [data]);
+  const stockYear = useMemo(() => data?.stockByYear ?? [], [data]);
   /* Nhãn nguồn dữ liệu: 2 khối PO nhận theo tháng + chi tiết nhập hàng đã lấy từ ERP. */
   const fromErp = data?.source === 'erp';
 
@@ -628,6 +900,22 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
     });
   }, [stockYear, stockYears]);
 
+  /* Tổng quan tồn kho theo tháng của từng nhóm mã (cộng mọi năm đang có hàng).
+     Tính sẵn một lần từ số đã tải, rê chuột là hiện ngay, không hỏi lại máy chủ. */
+  const stockMonths = useMemo(() => {
+    const map = new Map();
+    (data?.stockByMonth ?? []).forEach((row) => {
+      const group = String(row.group ?? '').toUpperCase();
+      const month = Number(row.month);
+      if (!group || !(month >= 1 && month <= 12)) return;
+      const list = map.get(group) ?? new Array(12).fill(0);
+      list[month - 1] += Number(row.usd) || 0;
+      map.set(group, list);
+    });
+    return map;
+  }, [data]);
+
+
   // Bộ lọc của bảng Chi tiết tồn kho: nhóm hàng (M1–M6) + các năm.
   // Bấm cả vòng tròn → nhóm đó, mọi năm trên vòng; bấm 1 ô số → nhóm đó, đúng năm đó.
   const [yearPick, setYearPick] = useState(null);
@@ -654,20 +942,20 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
   /* Chỉ khi lọc đúng 1 năm mới tô đậm ô năm đó; lọc cả nhóm thì tô viền cả thẻ. */
   const soleYear = (year) => Boolean(yearPick?.years.length === 1 && yearPick.years[0] === year);
 
-  const yearIndexOf = (year) => stockYears.indexOf(year);
-
-  const yearLabel = !yearPick
-    ? ''
-    : (yearPick.years.length === 1
+  /* Bộ lọc của bảng tồn kho: giữ nguyên tham chiếu để bảng không vẽ lại khi chỉ rê chuột. */
+  const yearFilter = useMemo(() => {
+    if (!yearPick) return null;
+    const label = yearPick.years.length === 1
       ? String(yearPick.years[0])
-      : `${yearPick.years[yearPick.years.length - 1]}–${yearPick.years[0]}`);
-
-  const yearFilter = yearPick
-    ? {
+      : `${yearPick.years[yearPick.years.length - 1]}–${yearPick.years[0]}`;
+    return {
       key: yearPick.years.map(String).join(','),
-      label: yearPick.group ? `${yearPick.group} · ${yearLabel}` : yearLabel,
-    }
-    : null;
+      label: yearPick.group ? `${yearPick.group} · ${label}` : label,
+    };
+  }, [yearPick]);
+
+  const clearMonth = useCallback(() => setMonthPick(null), []);
+  const clearYear = useCallback(() => setYearPick(null), []);
 
   const yearGroup = yearPick?.group ?? '';
 
@@ -715,7 +1003,10 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
     <div className="db-page">
       {active && actionSlot && createPortal(
         <div className="db-head-actions">
-          <span className="db-tag" title={t(fromErp ? 'db.erpHint' : 'db.sampleHint')}>{t(fromErp ? 'db.erp' : 'db.sample')}</span>
+          {/* Số liệu thật thì không cần nhãn nguồn nữa; chỉ hiện nhãn khi đang là số mẫu. */}
+          {!fromErp && (
+            <span className="db-tag" title={t('db.sampleHint')}>{t('db.sample')}</span>
+          )}
           <button type="button" className="wh-zbtn is-text" onClick={() => reload()} disabled={loading} data-spin={loading}>
             <RefreshCw size={13} />
             {t('db.reload')}
@@ -730,12 +1021,15 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
         {(data?.kpis ?? Array.from({ length: 6 }, (_, index) => ({ id: `s${index}` }))).map((kpi) => {
           const Icon = KPI_ICON[kpi.id] ?? Package;
           /* Bốn thẻ tiền / số lô: số lấy từ ERP, bấm vào là mở bảng chi tiết ngay dưới. */
-          const liveValue = kpiSum && KPI_DETAIL_IDS.includes(kpi.id) ? kpiSum[kpi.id] : null;
-          const shown = liveValue === null
+          const liveValue = kpiSum && KPI_LIVE_IDS.includes(kpi.id) ? kpiSum[kpi.id] : null;
+          const shown = liveValue === null || liveValue === undefined
             ? kpi
-            : { ...kpi, value: liveValue, money: kpi.id !== 'incoming' };
+            : { ...kpi, value: liveValue };
           const chips = KPI_DETAIL_IDS.includes(kpi.id) && dataMode !== 'demo';
-          const target = kpi.id === 'empty' ? 'map' : 'receipts';
+          /* Thẻ "ô kệ trống" mở sơ đồ kho; các thẻ còn lại chỉ hiện số (nguồn khác bảng chi tiết). */
+          const target = kpi.id === 'empty'
+            ? 'map'
+            : (KPI_DETAIL_IDS.includes(kpi.id) ? 'receipts' : '');
           const clickable = Boolean(kpi.label) && (chips || Boolean(target));
           const click = chips
             ? () => setKpiKind((prev) => (prev === kpi.id ? '' : kpi.id))
@@ -779,8 +1073,8 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
           <header className="db-card-head is-row">
             <h3>{t('db.chart.receipts')}</h3>
             <div className="db-legend">
-              <span><i style={{ background: '#e6d9f7' }} />{t('db.legend.total')}</span>
-              <span><i style={{ background: '#a78bfa' }} />{t('db.legend.early')}</span>
+              <span><i style={{ background: '#b28ce9' }} />{t('db.legend.total')}</span>
+              <span><i style={{ background: '#ff9f43' }} />{t('db.legend.early')}</span>
               <span><i style={{ background: '#ffb0c6' }} />{t('db.legend.late')}</span>
             </div>
           </header>
@@ -798,8 +1092,8 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
                     role="button"
                     tabIndex={0}
                     title={t('db.chart.pickMonth')}
-                    onMouseEnter={() => setBarTip({ item })}
-                    onMouseLeave={() => setBarTip(null)}
+                    onMouseEnter={() => showBarTip({ item })}
+                    onMouseLeave={hideBarTip}
                     onClick={() => pickMonth(item)}
                     onKeyDown={(event) => {
                       if (event.key === 'Enter' || event.key === ' ') {
@@ -838,9 +1132,9 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
                 {barTip && (
                   <>
                     <strong>{toMonthName(barTip.item.label, t, lang)}</strong>
-                    <span><i style={{ background: '#e6d9f7' }} />{t('db.legend.total')}<b>{formatNumber(barTip.item.total)}</b></span>
+                    <span><i style={{ background: '#b28ce9' }} />{t('db.legend.total')}<b>{formatNumber(barTip.item.total)}</b></span>
                     <span>
-                      <i style={{ background: '#a78bfa' }} />{t('db.legend.early')}
+                      <i style={{ background: '#ff9f43' }} />{t('db.legend.early')}
                       <b>{formatNumber(barTip.item.early)}</b>
                       <em>{Math.round((barTip.item.early / Math.max(barTip.item.total, 1)) * 100)}%</em>
                     </span>
@@ -887,106 +1181,25 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
           {data && data.stockSource !== 'erp' && (
             <div className="db-pending">{t('db.stockPending')}</div>
           )}
-          {pieGroups.length === 0 ? (
-            <div className="db-empty">{t('db.empty')}</div>
-          ) : (
-            <div className="db-pie-grid">
-              {pieGroups.map((group) => (
-                <div
-                  className={`db-pie-item${pieTip && pieTip.group !== group.group ? ' is-dim' : ''}`}
-                  key={group.group}
-                  role="button"
-                  tabIndex={0}
-                  title={`${group.group} — ${GROUP_MAT_TYPE[group.group] ?? ''} · ${t('db.chart.pickYear')}`}
-                  data-picked={yearPick?.group === group.group ? 'true' : undefined}
-                  onMouseEnter={() => setPieTip({ group: group.group, rows: group.arcs })}
-                  onMouseLeave={() => setPieTip(null)}
-                  onClick={() => pickGroup(group.group, stockYears.slice(0, CARD_PICK_YEARS))}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault();
-                      pickGroup(group.group, stockYears.slice(0, CARD_PICK_YEARS));
-                    }
-                  }}
-                >
-                  <div className="db-pie">
-                    <svg viewBox="0 0 44 44" className="db-pie-svg" role="img" aria-label={group.group}>
-                      <circle cx="22" cy="22" r="18" fill="none" stroke="#f4effb" strokeWidth="7" />
-                      {group.arcs.map((row) => {
-                        const index = yearIndexOf(row.year);
-                        return (
-                          <circle
-                            key={row.year}
-                            cx="22"
-                            cy="22"
-                            r="18"
-                            fill="none"
-                            stroke={YEAR_COLOR[index % YEAR_COLOR.length]}
-                            strokeWidth={soleYear(row.year) ? 8.5 : 7}
-                            strokeDasharray={group.arcs.length === 1 ? undefined : `${Math.max(row.arc - 0.8, 0.4)} 113.097`}
-                            strokeDashoffset={-row.offset}
-                            transform="rotate(-90 22 22)"
-                          />
-                        );
-                      })}
-                    </svg>
-                    <b>{group.group}</b>
-                    <small>{GROUP_MAT_TYPE[group.group] ?? ''}</small>
-                  </div>
-                  <div className="db-pie-years">
-                    {group.rows.filter((row) => row.usd > 0).map((row) => {
-                      const index = yearIndexOf(row.year);
-                      return (
-                        <button
-                          key={row.year}
-                          type="button"
-                          className="db-year-btn"
-                          data-aged={index > 0 ? 'true' : undefined}
-                          data-picked={soleYear(row.year) ? 'true' : undefined}
-                          title={`${row.year} — ${GROUP_MAT_TYPE[group.group] ?? ''} · ${t('db.chart.pickYear')}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            pickYear(row.year, group.group);
-                          }}
-                        >
-                          <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
-                          {formatNumber(Math.round(row.usd))}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-          <div className="db-strip" data-idle={pieTip ? undefined : 'true'}>
-            {pieTip && (
-              <>
-                <strong>{pieTip.group}</strong>
-                {pieTip.rows.map((row) => {
-                  const index = yearIndexOf(row.year);
-                  return (
-                    <span key={row.year} data-aged={index > 0 ? 'true' : undefined}>
-                      <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
-                      {row.year}
-                      <b>{formatNumber(Math.round(row.usd))}</b>
-                      <em>{row.sharePct.toFixed(1)}%</em>
-                    </span>
-                  );
-                })}
-              </>
-            )}
-          </div>
+          <StockPieList
+            groups={pieGroups}
+            months={stockMonths}
+            years={stockYears}
+            pickYears={stockYears.slice(0, CARD_PICK_YEARS)}
+            yearPick={yearPick}
+            onPickYear={pickYear}
+            onPickGroup={pickGroup}
+          />
         </section>
       </div>
 
       <div className="db-tables">
-        <DetailTable type="receipts" month={monthPick} onClearMonth={() => setMonthPick(null)} />
-        <DetailTable
+        <DetailTableMemo type="receipts" month={monthPick} onClearMonth={clearMonth} />
+        <DetailTableMemo
           type="stock"
           year={yearFilter}
           matGroup={yearGroup}
-          onClearYear={() => setYearPick(null)}
+          onClearYear={clearYear}
         />
       </div>
     </div>

@@ -11,6 +11,8 @@ import {
   getUserRacks,
   getUserShelf,
   hasCustomPassword,
+  listStoredRacks,
+  sanitizeRacks,
   setPassword,
   setUserGroups,
   setUserLang,
@@ -19,7 +21,7 @@ import {
   sanitizeShelf,
 } from './user-store.mjs';
 import * as accounts from './users.mjs';
-import { config, useDatabase } from './config.mjs';
+import { config, useBiDatabase, useDatabase } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
 import { getWarehouse, placeEntries, placementsByKey, removeEntries, setSlotFill } from './warehouse.mjs';
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
@@ -48,6 +50,26 @@ const racksOf = async (user) => ((await sqlAccounts())
 const saveRacksOf = async (user, list) => ((await sqlAccounts())
   ? accounts.setRacks(user.id, list)
   : setUserRacks(user.username, list));
+
+/**
+ * Dãy kệ đã có người khác phụ trách → trả về Map code → tên người giữ.
+ * Mỗi dãy kệ chỉ thuộc một tài khoản, người khác không chọn được nữa.
+ */
+const racksTakenByOthers = async (user) => {
+  const byCode = new Map();
+  if (await sqlAccounts()) {
+    const rows = await accounts.listRackOwners();
+    rows.forEach((row) => {
+      if (row.userId !== user.id) byCode.set(row.code, row.name || row.username);
+    });
+    return byCode;
+  }
+  listStoredRacks().forEach((row) => {
+    if (String(row.username).toLowerCase() === String(user.username).toLowerCase()) return;
+    row.racks.forEach((code) => byCode.set(code, row.username));
+  });
+  return byCode;
+};
 
 export const apiRouter = Router();
 
@@ -188,35 +210,97 @@ apiRouter.put('/me/shelf', requireWrite, (req, res) => {
 /** Dãy kệ tài khoản tự khai báo là mình quản lý (dùng để gợi ý ô trống). */
 apiRouter.get('/me/racks', async (req, res, next) => {
   try {
-    res.json({ racks: await racksOf(req.user) });
+    const [racks, takenMap] = await Promise.all([racksOf(req.user), racksTakenByOthers(req.user)]);
+    res.json({
+      racks,
+      taken: [...takenMap].map(([code, by]) => ({ code, by })),
+    });
   } catch (error) {
     next(error);
   }
 });
 
-/** Lưu danh sách dãy kệ mình quản lý. */
+/** Lưu danh sách dãy kệ mình quản lý. Dãy kệ đã có người khác giữ thì từ chối. */
 apiRouter.put('/me/racks', requireWrite, async (req, res, next) => {
   try {
-    const racks = await saveRacksOf(req.user, req.body?.racks ?? []);
+    const wanted = sanitizeRacks(req.body?.racks ?? []);
+    const taken = await racksTakenByOthers(req.user);
+    const clash = wanted.filter((code) => taken.has(code));
+
+    if (clash.length) {
+      const detail = clash.map((code) => `${code} (${taken.get(code)})`).join(', ');
+      throw accounts.httpError(
+        409,
+        'RACK_TAKEN',
+        `Dãy kệ đã có người khác phụ trách: ${detail}. Nhờ người đó bỏ chọn trước khi bạn chọn.`,
+      );
+    }
+
+    const racks = await saveRacksOf(req.user, wanted);
     res.json({ racks });
   } catch (error) {
+    if (error?.number === 2601 || error?.number === 2627) {
+      next(accounts.httpError(409, 'RACK_TAKEN', 'Dãy kệ vừa được người khác chọn. Vui lòng tải lại và thử lại.'));
+      return;
+    }
     next(error);
   }
 });
 
+/**
+ * Ngôn ngữ chính: lưu trong cột swh.users.lang — đi theo tài khoản, không phụ thuộc
+ * trình duyệt (xoá dữ liệu trình duyệt hay đổi máy vẫn giữ nguyên).
+ * Chưa có bảng/cột thì dùng file JSON như trước; giá trị cũ trong file được chuyển
+ * sang bảng ngay lần đọc đầu tiên để người dùng không phải chọn lại.
+ */
+const langOf = async (user) => {
+  if (!user?.id) return getUserLang(user?.username) || '';
+  if (await sqlAccounts()) {
+    try {
+      const stored = await accounts.getLang(user.id);
+      if (stored) return stored;
+      const legacy = getUserLang(user.username);
+      if (legacy) await accounts.setLang(user.id, legacy);
+      return legacy || '';
+    } catch {
+      /* cột chưa có (chưa chạy 21-user-lang.sql) */
+    }
+  }
+  return getUserLang(user.username) || '';
+};
+
+const saveLangOf = async (user, code) => {
+  if (user?.id && (await sqlAccounts())) {
+    try {
+      return await accounts.setLang(user.id, code);
+    } catch {
+      /* cột chưa có — ghi tạm vào file JSON */
+    }
+  }
+  return setUserLang(user.username, code);
+};
+
 /** Ngôn ngữ chính của tài khoản: '' = chưa đặt (giao diện mặc định tiếng Trung). */
-apiRouter.get('/me/lang', (req, res) => {
-  res.json({ lang: getUserLang(req.user.username) });
+apiRouter.get('/me/lang', async (req, res, next) => {
+  try {
+    res.json({ lang: await langOf(req.user) });
+  } catch (error) {
+    next(error);
+  }
 });
 
 /** Đặt ngôn ngữ chính — lần đăng nhập sau (và máy khác) dùng đúng ngôn ngữ này. */
-apiRouter.put('/me/lang', requireWrite, (req, res) => {
+apiRouter.put('/me/lang', requireWrite, async (req, res, next) => {
   const code = String(req.body?.lang ?? '').toLowerCase();
   if (!['vi', 'en', 'zh'].includes(code)) {
     res.status(400).json({ error: { code: 'BAD_LANG', message: 'Ngôn ngữ không hợp lệ' } });
     return;
   }
-  res.json({ lang: setUserLang(req.user.username, code) });
+  try {
+    res.json({ lang: await saveLangOf(req.user, code) });
+  } catch (error) {
+    next(error);
+  }
 });
 
 /** Kho F3: sơ đồ kệ + hàng đang nằm trên từng ô. */
@@ -300,9 +384,9 @@ setTimeout(() => { if (sqlData()) refreshKpi(); }, 4000);
    đầu tiên có số ngay, không phải chờ ERP. */
 setTimeout(() => { if (sqlData()) warmReceipts(); }, 6000);
 
-/* Nạp trước "Giá trị tồn kho theo năm" (chỉ 24 con số) — chạy sau cùng cho khỏi tranh
-   đường truy vấn nặng của hai việc trên lúc máy chủ vừa bật. */
-setTimeout(() => { if (sqlData()) warmStock(); }, 8000);
+/* Nạp trước "Chi tiết tồn kho" + "Giá trị tồn kho theo năm" từ máy chủ BI — chạy sau
+   cùng cho khỏi tranh đường truy vấn nặng của hai việc trên lúc máy chủ vừa bật. */
+setTimeout(() => { if (useBiDatabase) warmStock(); }, 8000);
 
 /** Bảng chi tiết mở ra khi bấm một thẻ KPI (tồn kho / giao sớm / tồn > 1 tháng / sắp về). */
 apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {

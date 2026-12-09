@@ -303,3 +303,45 @@ export const setGroups = (userId, codes) =>
 export const getRacks = (userId) => readCodes('user_racks', userId);
 export const setRacks = (userId, codes) =>
   writeCodes('user_racks', userId, sanitizeRacks(codes));
+
+/** Ai đang phụ trách dãy kệ nào — để người khác không chọn trùng. */
+export const listRackOwners = async () => {
+  const rows = await query(`
+    SELECT r.code, u.id AS user_id, u.username
+    FROM swh.user_racks r
+    INNER JOIN swh.users u ON u.id = r.user_id
+    ORDER BY r.code`);
+  return rows.map((row) => ({
+    code: String(row.code ?? '').trim().toUpperCase(),
+    userId: row.user_id,
+    username: row.username,
+    name: String(row.username ?? ''),
+  }));
+};
+
+/* ------------------------- Ngôn ngữ chính ------------------------- */
+/* Lưu theo tài khoản trong swh.users.lang: đổi máy, xoá dữ liệu trình duyệt
+   vẫn giữ đúng ngôn ngữ đã chọn. */
+const LANGS = new Set(['vi', 'en', 'zh']);
+
+const langOf = (value) => {
+  const code = String(value ?? '').toLowerCase();
+  return LANGS.has(code) ? code : '';
+};
+
+export const getLang = async (userId) => {
+  if (!userId) return '';
+  const rows = await query('SELECT TOP 1 lang FROM swh.users WHERE id = @id', { id: userId });
+  return langOf(rows[0]?.lang);
+};
+
+export const setLang = async (userId, lang) => {
+  const code = langOf(lang);
+  if (!userId) throw httpError(400, 'NO_USER', 'Thiếu tài khoản');
+  if (!code) throw httpError(400, 'BAD_LANG', 'Mã ngôn ngữ không hợp lệ');
+  await query(
+    'UPDATE swh.users SET lang = @lang, updated_at = SYSUTCDATETIME() WHERE id = @id',
+    { id: userId, lang: code },
+  );
+  return code;
+};

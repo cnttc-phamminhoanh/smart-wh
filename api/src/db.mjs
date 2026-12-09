@@ -1,8 +1,13 @@
 import sql from 'mssql';
 
-import { config } from './config.mjs';
+import { config, useBiDatabase } from './config.mjs';
 
-let poolPromise = null;
+/**
+ * Hai máy chủ SQL riêng biệt:
+ * - getPool   : máy chủ ERP (đơn mua, phiếu nhận, kế hoạch...).
+ * - getBiPool : máy chủ thứ hai chỉ chứa bảng tồn kho bi_stock.
+ * Mỗi bên giữ một pool riêng, lỗi bên này không kéo bên kia.
+ */
 
 const buildAuth = (db) =>
   db.domain
@@ -14,28 +19,42 @@ const buildAuth = (db) =>
     }
     : { user: db.user, password: db.password };
 
-export const getPool = () => {
-  if (!poolPromise) {
-    const pool = new sql.ConnectionPool({
-      server: config.db.server,
-      port: config.db.port,
-      database: config.db.database,
-      encrypt: config.db.encrypt,
-      trustServerCertificate: config.db.trustServerCertificate,
-      options: config.db.options,
-      pool: { max: 10, min: 2, idleTimeoutMillis: 5 * 60 * 1000 },
-      ...buildAuth(config.db),
-    });
-    poolPromise = pool.connect().catch((error) => {
-      poolPromise = null;
-      throw error;
-    });
-  }
-  return poolPromise;
+const makePool = (db) => new sql.ConnectionPool({
+  server: db.server,
+  port: db.port,
+  database: db.database,
+  encrypt: db.encrypt,
+  trustServerCertificate: db.trustServerCertificate,
+  options: db.options,
+  pool: { max: 10, min: 2, idleTimeoutMillis: 5 * 60 * 1000 },
+  ...buildAuth(db),
+});
+
+/* Tạo pool khi cần, giữ lại promise để mọi request dùng chung một lần bắt tay. */
+const lazyPool = (db) => {
+  let promise = null;
+  const get = () => {
+    if (!promise) {
+      promise = makePool(db).connect().catch((error) => {
+        promise = null;
+        throw error;
+      });
+    }
+    return promise;
+  };
+  const close = async () => {
+    const pool = await promise?.catch(() => null);
+    promise = null;
+    if (pool) await pool.close();
+  };
+  return { get, close };
 };
 
-const runQuery = async (text, params = {}) => {
-  const pool = await getPool();
+const erp = lazyPool(config.db);
+const bi = lazyPool(config.biDb);
+
+const runOn = async (poolGetter, text, params = {}) => {
+  const pool = await poolGetter();
   const request = pool.request();
   Object.entries(params).forEach(([key, value]) => {
     request.input(key, value ?? null);
@@ -44,15 +63,25 @@ const runQuery = async (text, params = {}) => {
   return result.recordset ?? [];
 };
 
-export const query = runQuery;
+export const getPool = erp.get;
+export const closePool = erp.close;
+export const getBiPool = bi.get;
+export const closeBiPool = bi.close;
+
+export const query = (text, params) => runOn(getPool, text, params);
+
+/** Truy vấn trên máy chủ tồn kho. Chưa khai báo BI_DB_SERVER thì báo lỗi ngay, không chờ. */
+export const biQuery = (text, params) => {
+  if (!useBiDatabase) return Promise.reject(new Error('Chưa khai báo máy chủ tồn kho (BI_DB_SERVER)'));
+  return runOn(getBiPool, text, params);
+};
 
 export const pingDatabase = async () => {
   await query('SELECT 1 AS ok');
   return true;
 };
 
-export const closePool = async () => {
-  const pool = await poolPromise?.catch(() => null);
-  poolPromise = null;
-  if (pool) await pool.close();
+export const pingBiDatabase = async () => {
+  await biQuery('SELECT 1 AS ok');
+  return true;
 };

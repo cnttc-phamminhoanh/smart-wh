@@ -2017,6 +2017,8 @@
   text-decoration: underline;
 }
 .rack-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+/* Khu đã bị người khác giữ hết: nút "cả khu" không còn tác dụng */
+.rack-group-all:disabled { color: #bdb4c9; text-decoration: none; cursor: not-allowed; }
 .rack-tile {
   display: inline-flex;
   align-items: center;
@@ -2038,6 +2040,21 @@
   border-color: #ffb0cb;
   background: #ffeef5;
   color: var(--brand-ink);
+}
+/* Dãy của người khác: nền xám + gạch chéo nhẹ, không bấm được */
+.rack-tile[data-taken="true"] {
+  border-color: #ece7f3;
+  background: repeating-linear-gradient(135deg, #f7f5fb 0 4px, #f1edf8 4px 8px);
+  color: #a99fb8;
+  cursor: not-allowed;
+}
+.rack-tile[data-taken="true"]:hover { border-color: #ece7f3; }
+.rack-tile[data-taken="true"] svg { opacity: .75; }
+.rack-note {
+  margin: 0 2px -2px;
+  color: #8b7f9e;
+  font-size: 11px;
+  line-height: 1.5;
 }
 .group-head {
   display: flex;
@@ -3654,6 +3671,26 @@ button.pk-date:hover { border-color: var(--brand); }
 .pk-cal-today:hover { background: var(--brand-soft); }
 
 .pk-body { display: grid; grid-template-columns: 288px minmax(0, 1fr); min-height: 0; flex: 1 1 auto; }
+
+/* Chưa khai báo dãy kệ: không vẽ sơ đồ, chỉ nhắc đi cấu hình trước. */
+.pk-need-racks {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 28px 24px;
+  text-align: center;
+  border: 1px dashed #d9cbf3;
+  border-radius: 14px;
+  margin: 10px 12px 12px;
+  background: #fbf8ff;
+}
+.pk-need-racks b { font-size: 13px; font-weight: 900; color: var(--ink); }
+.pk-need-racks span { max-width: 460px; font-size: 11px; line-height: 1.55; color: var(--muted); }
+.pk-need-racks .btn { margin-top: 4px; }
 .pk-side {
   border-right: 1px solid var(--line);
   background: #fdfbff;
@@ -4154,10 +4191,11 @@ button.pk-date:hover { border-color: var(--brand); }
   color: inherit;
   transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
 }
+/* Rê chuột: chỉ đổi viền + bóng, không nhấc thẻ lên (nhấc lên thì mép trên bị
+   khung cuộn cắt mất, trông như mất viền). */
 .db-kpi[data-clickable="true"]:hover {
-  transform: translateY(-1px);
   border-color: #d9cbf3;
-  box-shadow: 0 14px 26px -18px rgba(124, 92, 255, 0.55);
+  box-shadow: 0 10px 22px -14px rgba(124, 92, 255, 0.5);
 }
 .db-kpi-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; min-height: 24px; font-size: 10.5px; font-weight: 700; color: var(--ink-2); line-height: 1.28; }
 .db-kpi-top svg { flex: none; }
@@ -4286,6 +4324,8 @@ button.pk-date:hover { border-color: var(--brand); }
 /* Số lượng đậm, đơn vị tính nhỏ và nhạt hơn hẳn để mắt bám vào con số */
 .db-kpi-qty { font-weight: 800; color: var(--ink); }
 .db-kpi-unit { margin-left: 3px; font-style: normal; font-size: 8.4px; font-weight: 600; color: #b3a8c4; }
+/* Nguồn của lô fail: kho 154 hay số chốt tháng trước */
+.db-kpi-src { font-size: 11px; font-weight: 600; color: #6c5c86; }
 /* Phân tách màu để dễ theo dõi: tiền đậm, số PO tím, ô trống mờ, số ngày / % Fail thành nhãn */
 .db-kpi-table tbody td.is-po { color: #5f43a8; }
 .db-kpi-table tbody td.is-po { font-weight: 800; letter-spacing: 0; }
@@ -4400,8 +4440,8 @@ button.pk-date:hover { border-color: var(--brand); }
 .db-col-bars { flex: 1; min-height: 0; display: flex; align-items: flex-end; justify-content: center; gap: 4px; }
 /* Cột bar co giãn theo bề ngang khung (tối đa 26px) để không tràn sang tháng bên cạnh khi màn hình hẹp */
 .db-bar { position: relative; flex: 1 1 0; max-width: 26px; min-width: 0; border-radius: 6px 6px 3px 3px; transition: transform .15s ease, box-shadow .15s ease, filter .15s ease; }
-.db-bar.is-total { background: linear-gradient(180deg, #efe5fb 0%, #e2d3f6 100%); }
-.db-bar.is-early { background: linear-gradient(180deg, #b79bfc 0%, #9b7af0 100%); }
+.db-bar.is-total { background: linear-gradient(180deg, #cdb6f3 0%, #b28ce9 100%); }
+.db-bar.is-early { background: linear-gradient(180deg, #ffc078 0%, #ff9f43 100%); }
 .db-bar.is-late { background: linear-gradient(180deg, #ffc2d4 0%, #ff9dbb 100%); }
 .db-bar.is-gap { background: linear-gradient(180deg, #ffd08a 0%, #ffb84d 100%); }
 .db-bar b {
@@ -4438,6 +4478,8 @@ button.pk-date:hover { border-color: var(--brand); }
 }
 .db-pie-item:hover { background: rgba(150, 120, 200, .07); }
 .db-pie-item.is-dim { opacity: .55; }
+/* Làm mờ dần thay vì tắt phụt: rê chuột sang vòng khác không bị nháy */
+.db-pie-item { transition: opacity .16s ease, background .16s ease; }
 .db-pie { position: relative; width: 68px; height: 68px; flex: none; transition: transform .15s ease; }
 .db-pie-item:hover .db-pie { transform: scale(1.06); }
 .db-pie-svg { width: 100%; height: 100%; display: block; }
@@ -4573,13 +4615,77 @@ button.pk-date:hover { border-color: var(--brand); }
   overflow: hidden;
   white-space: nowrap;
 }
-.db-strip[data-idle] { border-top-color: transparent; }
+.db-strip[data-idle] { border-top-color: var(--line); }
 .db-strip strong { font-size: 10px; font-weight: 900; color: var(--ink); }
 .db-strip span { display: inline-flex; align-items: center; gap: 4px; }
 .db-strip i { width: 7px; height: 7px; border-radius: 2px; flex: none; }
 .db-strip b { font-size: 10px; font-weight: 900; color: var(--ink); }
 .db-strip em { font-style: normal; color: var(--faint); }
 .db-strip-hint { color: var(--faint); font-weight: 600; }
+
+/* Khung "tồn kho theo tháng" khi rê chuột lên một vòng tròn M1–M6.
+   Nền trắng gần đặc (chỉ hơi trong) để chữ luôn rõ; đặt theo toạ độ màn hình
+   và bỏ qua chuột, nên không làm xô lệch bố cục thẻ. */
+.db-pie-tip {
+  position: fixed;
+  z-index: 60;
+  width: 272px;
+  padding: 9px 11px 8px;
+  border-radius: 14px;
+  border: 1px solid #e3d3fb;
+  background: rgba(255, 255, 255, .97);
+  box-shadow: 0 12px 28px rgba(90, 60, 150, .16);
+  pointer-events: none;
+  animation: dbTipIn .07s ease-out;
+}
+@keyframes dbTipIn { from { opacity: 0; } to { opacity: 1; } }
+.db-pie-tip-head { display: flex; align-items: baseline; gap: 6px; }
+.db-pie-tip-head b { font-size: 11px; font-weight: 900; color: var(--ink); }
+.db-pie-tip-head small { font-size: 9px; font-weight: 700; color: var(--muted); }
+.db-pie-tip-head strong {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 900;
+  color: var(--violet-ink);
+  font-variant-numeric: tabular-nums;
+}
+.db-pie-tip-sub { display: block; margin: 1px 0 6px; font-size: 9px; font-weight: 700; color: var(--muted); }
+/* Tháng 1–6 xếp cột trái, 7–12 cột phải để đọc từ trên xuống như lịch */
+.db-pie-tip-months {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-rows: repeat(6, minmax(0, auto));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 12px;
+}
+.db-pie-tip-m {
+  display: grid;
+  grid-template-columns: 12px 1fr auto;
+  align-items: center;
+  gap: 5px;
+  font-size: 9px;
+  font-weight: 700;
+  color: var(--muted);
+}
+.db-pie-tip-m em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.db-pie-tip-m > i {
+  position: relative;
+  display: block;
+  height: 6px;
+  border-radius: 3px;
+  background: #ece5f8;
+  overflow: hidden;
+}
+.db-pie-tip-m > i > i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 3px;
+  background: linear-gradient(90deg, #b79bfc, #9b7af0);
+}
+.db-pie-tip-m b { font-size: 9.5px; font-weight: 900; color: var(--ink); font-variant-numeric: tabular-nums; }
+.db-pie-tip-m[data-zero] { opacity: .45; }
 
 .db-empty { font-size: 10.5px; color: var(--faint); padding: 14px 0; text-align: center; }.db-footer { margin: 0; font-size: 9.5px; font-weight: 600; color: var(--faint); }
 

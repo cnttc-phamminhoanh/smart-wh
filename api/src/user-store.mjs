@@ -162,6 +162,12 @@ export const setUserRacks = (username, racks) => {
   return codes;
 };
 
+/** Danh sách dãy kệ của mọi tài khoản (chế độ JSON cũ, chưa nối SQL). */
+export const listStoredRacks = () => Object.entries(readAll()).map(([key, entry]) => ({
+  username: String(entry?.username || key),
+  racks: sanitizeRacks(entry?.racks ?? []),
+}));
+
 /* ---------------------------- Ngôn ngữ chính ---------------------------- */
 /**
  * Ngôn ngữ chính lưu theo tài khoản (không theo máy), để đổi máy vẫn đúng.

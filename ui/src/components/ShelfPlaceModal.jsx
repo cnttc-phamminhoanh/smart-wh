@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Minus, PackagePlus, Plus, Sparkles, X } from 'lucide-react';
+import { ChevronDown, LayoutGrid, Minus, PackagePlus, Plus, Sparkles, X } from 'lucide-react';
 
 import { api } from '../api.js';
 import DatePicker from './DatePicker.jsx';
@@ -131,7 +131,7 @@ function SlotSelect({ value, options, onChange, ariaLabel, variant = 'field' }) 
  * Người quản lý tự ước lượng số ô cần dùng, hệ thống gợi ý ô trống đúng khu nguyên liệu;
  * bấm vào ô khác trên sơ đồ để đổi nếu thấy gợi ý chưa hợp.
  */
-export default function ShelfPlaceModal({ items, onClose, onDone }) {
+export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRacks }) {
   const { t, lang } = useI18n();
   const [data, setData] = useState(null);
   const [need, setNeed] = useState(items.length || 1);
@@ -199,9 +199,24 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
   /* Bản SQL chưa chạy script 14 thì chưa lưu được ngày lên kệ — khoá ô chọn ngày lại. */
   const dateReady = data?.dateReady !== false;
   const map = data?.layout?.map ?? null;
-  const cells = useMemo(() => map?.cells ?? [], [map]);
-  const racks = useMemo(() => map?.racks ?? [], [map]);
-  const zones = data?.layout?.zones ?? [];
+  /**
+   * Chỉ hiện khu/kệ người dùng đã khai báo trong Cài đặt → Dãy kệ.
+   * Chưa khai báo gì thì không vẽ sơ đồ, mà nhắc đi cấu hình trước.
+   */
+  const allowedRacks = useMemo(() => new Set(myRacks), [myRacks]);
+  const needConfig = boot && allowedRacks.size === 0;
+  const cells = useMemo(
+    () => (map?.cells ?? []).filter((cell) => allowedRacks.has(cell.rack)),
+    [map, allowedRacks],
+  );
+  const racks = useMemo(
+    () => (map?.racks ?? []).filter((rack) => allowedRacks.has(rack.code)),
+    [map, allowedRacks],
+  );
+  const zones = useMemo(() => {
+    const list = data?.layout?.zones ?? [];
+    return list.filter((zone) => racks.some((rack) => rack.zone === zone.code));
+  }, [data, racks]);
 
   /** Ô của từng dãy, xếp theo tầng rồi theo số ô. */
   const byRack = useMemo(() => {
@@ -700,6 +715,19 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
           </button>
         </div>
 
+        {needConfig && (
+          <div className="pk-need-racks">
+            <b>{t('wh.needRacksTitle')}</b>
+            <span>{t('wh.needRacksSub')}</span>
+            <button type="button" className="btn btn-primary" onClick={onConfigureRacks}>
+              <LayoutGrid size={14} />
+              {t('wh.needRacksOpen')}
+            </button>
+          </div>
+        )}
+
+        {!needConfig && (
+        <>
         <div className="pk-top">
           <div className="pk-need">
             <span className="pk-need-label">{t('wh.needSlots')}</span>
@@ -907,6 +935,8 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
             )}
           </div>
         </div>
+        </>
+        )}
 
         <div className="place-foot">
           <div className="place-foot-btns">
@@ -920,10 +950,12 @@ export default function ShelfPlaceModal({ items, onClose, onDone }) {
             )}
             {error && <em className="pk-error">{error}</em>}
             <button type="button" className="btn btn-ghost" onClick={onClose}>{t('wh.cancel')}</button>
-            <button type="button" className="btn btn-primary" onClick={submit} disabled={!picked.length || busy}>
-              <PackagePlus size={14} />
-              {busy ? t('wh.saving') : t('wh.confirm')}
-            </button>
+            {!needConfig && (
+              <button type="button" className="btn btn-primary" onClick={submit} disabled={!picked.length || busy}>
+                <PackagePlus size={14} />
+                {busy ? t('wh.saving') : t('wh.confirm')}
+              </button>
+            )}
           </div>
         </div>
       </div>

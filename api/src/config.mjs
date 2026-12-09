@@ -42,8 +42,29 @@ export const config = {
       ...(env.DB_INSTANCE ? { instanceName: env.DB_INSTANCE } : {}),
     },
   },
+  /* Máy chủ SQL thứ hai — nơi đặt bảng tồn kho bi_stock (khác máy chủ ERP).
+     Để trống BI_DB_SERVER thì phần tồn kho coi như chưa nối và dashboard giữ số mẫu.
+     Tài khoản: để trống BI_DB_USER / BI_DB_PASSWORD thì dùng luôn tài khoản của ERP
+     (cùng một login + mật khẩu trên cả hai máy chủ, cho dễ quản lý). */
+  biDb: {
+    server: env.BI_DB_SERVER || '',
+    port: asNumber(env.BI_DB_PORT, 1433),
+    database: env.BI_DB_NAME ?? '',
+    user: env.BI_DB_USER || env.DB_USER || undefined,
+    password: env.BI_DB_PASSWORD || env.DB_PASSWORD || undefined,
+    domain: env.BI_DB_DOMAIN || env.DB_DOMAIN || undefined,
+    encrypt: asBool(env.BI_DB_ENCRYPT, false),
+    trustServerCertificate: asBool(env.BI_DB_TRUST_CERT, true),
+    options: {
+      requestTimeout: 60000,
+      ...(env.BI_DB_INSTANCE ? { instanceName: env.BI_DB_INSTANCE } : {}),
+    },
+  },
 };
 
 
 /** Có cấu hình SQL Server hay chưa. Chưa có thì chạy bằng dữ liệu demo. */
 export const useDatabase = Boolean(config.db.server);
+
+/** Máy chủ tồn kho (bi_stock) đã khai báo chưa. */
+export const useBiDatabase = Boolean(config.biDb.server && config.biDb.database);

@@ -47,6 +47,7 @@ export const getDashboard = async () => {
   let monthlyReceipts = data.monthlyReceipts;
   let receiptDetail = strip(data.receiptDetail);
   let stockByYear = data.stockByYear;
+  let stockByMonth = data.stockByMonth;
   let stockDetail = strip(data.stockDetail);
   /* Nguồn riêng cho khối tồn kho: ERP chưa cho đọc bi_stock thì vẫn là số mẫu. */
   let stockSource = 'excel';
@@ -62,6 +63,7 @@ export const getDashboard = async () => {
     try {
       const stock = await getStockSummary();
       stockByYear = stock.chart;
+      stockByMonth = stock.months;
       stockDetail = { sample: false, totals: stock.totals, count: stock.rows.length };
       stockSource = 'erp';
     } catch {
@@ -77,7 +79,7 @@ export const getDashboard = async () => {
     monthlyReceipts,
     stockByYear,
     stockSource,
-    stockByMonth: data.stockByMonth,
+    stockByMonth,
     gapDays: data.gapDays,
     receiptDetail,
     stockDetail,

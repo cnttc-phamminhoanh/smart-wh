@@ -1,5 +1,5 @@
-import { query } from './db.mjs';
-import { STOCK_DETAIL_SQL } from './sql-text.mjs';
+import { biQuery } from './db.mjs';
+import { STOCK_ALL_LOTS_SQL, STOCK_DETAIL_SQL } from './sql-text.mjs';
 
 /**
  * Bảng "Chi tiết tồn kho" + biểu đồ "Giá trị tồn kho theo năm" lấy thẳng từ ERP (bi_stock).
@@ -15,7 +15,7 @@ import { STOCK_DETAIL_SQL } from './sql-text.mjs';
 const TTL = 10 * 60 * 1000;
 const FAIL_TTL = 60 * 1000;
 
-let cache = { at: 0, rows: null, chart: null, totals: null, running: null, failAt: 0, error: null };
+let cache = { at: 0, rows: null, chart: null, totals: null, months: [], running: null, failAt: 0, error: null };
 
 const pad = (value) => String(value).padStart(2, '0');
 
@@ -34,14 +34,17 @@ const toNumber = (value) => {
 };
 
 const normalize = (row) => ({
-  /* bi_stock không có cột Style; giữ khoá rỗng để bảng chi tiết dùng chung một khuôn dòng. */
-  style: '',
+  /* bi_stock có cột cust_style → bảng chi tiết hiện được cột Style như câu SQL gốc. */
+  style: String(row.style ?? ''),
   matLot: String(row.mat_lot ?? ''),
   matType: String(row.mat_type ?? ''),
   matNo: String(row.mat_no ?? ''),
   matName: String(row.mat_name ?? ''),
+  /* po_wh_date là ngày chuyển kho 122→101 (nếu có), không phải ngày nhập kho gốc. */
   poWhDate: toDay(row.po_wh_date),
   days: Math.trunc(toNumber(row.stock_days)),
+  /* Cờ "nằm kho hơn 30 ngày" do SQL tính sẵn (có giờ phút), khớp đúng số của thẻ KPI. */
+  aged: Number(row.is_aged) === 1,
   qty: toNumber(row.stock_qty),
   usd: toNumber(row.stock_usd),
   group: String(row.mat_group ?? '').toUpperCase(),
@@ -75,6 +78,29 @@ const chartFromRows = (rows) => {
     .sort((a, b) => (a.group === b.group ? b.year - a.year : a.group < b.group ? -1 : 1));
 };
 
+/**
+ * Tổng quan tồn kho theo tháng cho từng nhóm mã (rê chuột lên vòng tròn M1–M6).
+ * Đúng câu SQL gốc: chỉ lấy các lô có wh_date trong NĂM NAY, cộng theo tháng.
+ */
+const monthsFromRows = (rows, thisYear = new Date().getFullYear()) => {
+  const byKey = new Map();
+  rows.forEach((row) => {
+    if (!row.group || row.year !== thisYear) return;
+    const month = Number(String(row.poWhDate ?? '').slice(5, 7));
+    if (!month || month < 1 || month > 12) return;
+    const key = `${row.group}|${row.year}|${month}`;
+    byKey.set(key, (byKey.get(key) ?? 0) + row.usd);
+  });
+  return [...byKey.entries()]
+    .map(([key, usd]) => {
+      const [group, year, month] = key.split('|');
+      return { group, year: Number(year), month: Number(month), usd: Math.round(usd * 100) / 100 };
+    })
+    .sort((a, b) => (a.group === b.group
+      ? (a.year === b.year ? a.month - b.month : a.year - b.year)
+      : a.group < b.group ? -1 : 1));
+};
+
 /** Dòng chân bảng chi tiết tồn kho: số lô, tổng số lượng, số ngày tồn trung bình / lớn nhất. */
 const totalsFromRows = (rows) => {
   let qtySum = 0;
@@ -94,7 +120,8 @@ const totalsFromRows = (rows) => {
 };
 
 const fetchRows = async () => {
-  const raw = await query(STOCK_DETAIL_SQL);
+  /* bi_stock nằm trên máy chủ SQL thứ hai (BI_DB_*), không phải máy chủ ERP. */
+  const raw = await biQuery(STOCK_DETAIL_SQL);
   // SQL không có ORDER BY (sắp xếp trên ERP tốn thêm thời gian); sắp tại đây.
   return raw.map(normalize).sort(byOldest);
 };
@@ -112,6 +139,7 @@ export const refreshStock = () => {
         rows,
         chart: chartFromRows(rows),
         totals: totalsFromRows(rows),
+        months: monthsFromRows(rows),
         running: null,
         failAt: 0,
         error: null,
@@ -134,17 +162,63 @@ const ensureCache = async () => {
   return cache;
 };
 
-/** Dòng chi tiết tồn kho đang có; tự nạp nếu chưa có. */
-export const getStockRows = async () => (await ensureCache()).rows;
+/* Không để trang dashboard treo khi máy chủ tồn kho chậm hoặc đang mất mạng:
+   quá thời gian chờ thì trả số cũ, còn lượt nạp phía sau vẫn chạy tiếp và tự vào bộ nhớ. */
+const waitFor = (promise, timeoutMs) => {
+  if (!timeoutMs) return promise;
+  let timer = null;
+  const limit = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Hết thời gian chờ máy chủ tồn kho')), timeoutMs);
+    timer.unref?.();
+  });
+  return Promise.race([promise.finally(() => clearTimeout(timer)), limit]);
+};
 
-/** Số cho dashboard: danh sách dòng, biểu đồ theo năm, dòng chân bảng. */
-export const getStockSummary = async () => {
-  const { rows, chart, totals } = await ensureCache();
-  return { rows, chart, totals };
+/** Dòng chi tiết tồn kho đang có; tự nạp nếu chưa có. */
+export const getStockRows = async ({ timeoutMs } = {}) => (await waitFor(ensureCache(), timeoutMs)).rows;
+
+/** Số cho dashboard: danh sách dòng, biểu đồ theo năm, tổng quan theo tháng, dòng chân bảng. */
+export const getStockSummary = async ({ timeoutMs = 6000 } = {}) => {
+  const { rows, chart, totals, months } = await waitFor(ensureCache(), timeoutMs);
+  return { rows, chart, totals, months };
 };
 
 /** Chỉ biểu đồ theo năm. */
-export const getStockByYear = async () => (await ensureCache()).chart;
+export const getStockByYear = async ({ timeoutMs } = {}) => (await waitFor(ensureCache(), timeoutMs)).chart;
 
 /** Nạp trước sau khi máy chủ chạy để lần mở dashboard đầu tiên không phải chờ. */
 export const warmStock = () => refreshStock().catch(() => {});
+
+/**
+ * Toàn bộ lô tồn kho 101 (mọi nhóm hàng, 4 năm gần nhất) — dùng cho bảng chi tiết của
+ * 2 thẻ "tổng giá trị tồn kho" và "tồn hơn 1 tháng" để tổng bảng khớp số trên thẻ.
+ * Bảng chi tiết tồn kho của dashboard vẫn dùng bản lọc M1–M6 ở trên.
+ */
+let allCache = { at: 0, rows: null, running: null, failAt: 0, error: null };
+
+export const getAllStockRows = async ({ timeoutMs = 8000 } = {}) => {
+  if (allCache.rows) {
+    if (Date.now() - allCache.at > TTL) getAllStockRows.refresh().catch(() => {});
+    return allCache.rows;
+  }
+  return getAllStockRows.refresh({ timeoutMs });
+};
+
+getAllStockRows.refresh = ({ timeoutMs } = {}) => {
+  if (allCache.running) return allCache.running;
+  if (allCache.failAt && Date.now() - allCache.failAt < FAIL_TTL) {
+    return Promise.reject(allCache.error ?? new Error('stock query failed'));
+  }
+  const run = biQuery(STOCK_ALL_LOTS_SQL)
+    .then((raw) => {
+      const rows = raw.map(normalize).sort(byOldest);
+      allCache = { at: Date.now(), rows, running: null, failAt: 0, error: null };
+      return rows;
+    })
+    .catch((error) => {
+      allCache = { ...allCache, running: null, failAt: Date.now(), error };
+      throw error;
+    });
+  allCache = { ...allCache, running: run };
+  return timeoutMs ? waitFor(run, timeoutMs) : run;
+};

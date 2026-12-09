@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Layers, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
+import { Check, Layers, Lock, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 
 import { api } from '../api.js';
 import { useI18n } from '../lib/i18n.jsx';
@@ -31,6 +31,8 @@ export default function SettingsModal({
   const [f3, setF3] = useState(null);
   const [rackSel, setRackSel] = useState(() => [...currentRacks]);
   const [rackDirty, setRackDirty] = useState(false);
+  /** Dãy kệ người khác đã phụ trách: code → tên người giữ. */
+  const [taken, setTaken] = useState(() => new Map());
 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -61,6 +63,13 @@ export default function SettingsModal({
       .catch((err) => {
         if (err.name !== 'AbortError') setError(err.message);
       });
+    api.myRacks(controller.signal)
+      .then((result) => {
+        const map = new Map();
+        (result.taken ?? []).forEach((item) => map.set(item.code, item.by));
+        setTaken(map);
+      })
+      .catch(() => setTaken(new Map()));
     return () => controller.abort();
   }, []);
 
@@ -96,6 +105,8 @@ export default function SettingsModal({
 
   const hasGroup = (code) => groupSel.includes(code);
   const hasRack = (code) => rackSel.includes(code);
+  /** Dãy kệ người khác đang giữ thì không cho chọn. */
+  const takenBy = (code) => taken.get(code) ?? '';
 
   const toggleGroup = (code) => {
     setGroupDirty(true);
@@ -220,7 +231,13 @@ export default function SettingsModal({
         {!isGroups && (
           <div className="rack-scroll">
             {!f3 && !error && <div className="group-empty">{t('wh.loading')}</div>}
-            {rackGroups.map((group) => (
+            {taken.size > 0 && <div className="rack-note">{t('racks.takenHint')}</div>}
+            {rackGroups.map((group) => {
+              const pickable = group.list
+                .map((rack) => rack.code)
+                .filter((code) => !takenBy(code));
+              const allOn = pickable.length > 0 && pickable.every((code) => hasRack(code));
+              return (
               <section className="rack-group" key={group.code}>
                 <div className="rack-group-head">
                   <b>{group.code}</b>
@@ -229,33 +246,43 @@ export default function SettingsModal({
                     type="button"
                     className="rack-group-all"
                     onClick={() => {
-                      const codes = group.list.map((rack) => rack.code);
-                      const allOn = codes.every((code) => hasRack(code));
+                      if (pickable.length === 0) return;
                       setRackDirty(true);
                       setRackSel((list) => (allOn
-                        ? list.filter((code) => !codes.includes(code))
-                        : [...list, ...codes.filter((code) => !list.includes(code))]));
+                        ? list.filter((code) => !pickable.includes(code))
+                        : [...list, ...pickable.filter((code) => !list.includes(code))]));
                     }}
+                    disabled={pickable.length === 0}
                   >
-                    {group.list.every((rack) => hasRack(rack.code)) ? t('racks.unAll') : t('racks.selectAll')}
+                    {allOn ? t('racks.unAll') : t('racks.selectAll')}
                   </button>
                 </div>
                 <div className="rack-grid">
-                  {group.list.map((rack) => (
-                    <button
-                      key={rack.code}
-                      type="button"
-                      className="rack-tile"
-                      data-on={hasRack(rack.code)}
-                      onClick={() => toggleRack(rack.code)}
-                    >
-                      {hasRack(rack.code) && <Check size={11} />}
-                      {rack.code}
-                    </button>
-                  ))}
+                  {group.list.map((rack) => {
+                    const owner = takenBy(rack.code);
+                    return (
+                      <button
+                        key={rack.code}
+                        type="button"
+                        className="rack-tile"
+                        data-on={hasRack(rack.code)}
+                        data-taken={owner ? 'true' : undefined}
+                        disabled={Boolean(owner)}
+                        title={owner ? t('racks.takenBy', { name: owner }) : rack.code}
+                        onClick={() => {
+                          if (!owner) toggleRack(rack.code);
+                        }}
+                      >
+                        {hasRack(rack.code) && <Check size={11} />}
+                        {rack.code}
+                        {owner && <Lock size={9} />}
+                      </button>
+                    );
+                  })}
                 </div>
               </section>
-            ))}
+              );
+            })}
           </div>
         )}
 

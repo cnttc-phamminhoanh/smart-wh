@@ -4,7 +4,7 @@ import { Router } from 'express';
 import { config, useDatabase } from './config.mjs';
 import { currentDataMode } from './data-mode.mjs';
 import { checkStoredPassword, getUserLang } from './user-store.mjs';
-import { authenticate, sessionUser, usersReady } from './users.mjs';
+import { authenticate, getLang, sessionUser, usersReady } from './users.mjs';
 
 const COOKIE_NAME = 'swh_auth';
 const MAX_AGE_SECONDS = Math.round(config.auth.ttlHours * 3600);
@@ -27,6 +27,23 @@ const guestProfile = () => ({
 const loginAttempts = new Map();
 /** Nhớ tạm trạng thái tài khoản 15 giây để mỗi request không phải hỏi DB một lần. */
 const sessionCache = new Map();
+
+/**
+ * Ngôn ngữ chính của tài khoản: đọc trong swh.users.lang (đi theo tài khoản, không
+ * theo trình duyệt). Chưa có cột (chưa chạy 21-user-lang.sql) hoặc tài khoản khách
+ * thì đọc file JSON như trước.
+ */
+const langFor = async (user) => {
+  if (user?.id) {
+    try {
+      const stored = await getLang(user.id);
+      if (stored) return stored;
+    } catch {
+      /* cột chưa có — rơi về file JSON */
+    }
+  }
+  return getUserLang(user?.username) || '';
+};
 
 const clientKey = (req, username) =>
   `${req.ip ?? req.socket?.remoteAddress ?? 'unknown'}|${String(username ?? '').trim().toLowerCase()}`;
@@ -246,7 +263,7 @@ authRouter.post('/login', async (req, res, next) => {
           mustChange: user.mustChange,
         },
         mode: currentDataMode() === 'demo' ? 'demo' : 'sql',
-        lang: getUserLang(user.username) || '',
+        lang: await langFor(user),
       });
       return;
     }
@@ -290,12 +307,16 @@ authRouter.post('/logout', (req, res) => {
   res.json({ ok: true });
 });
 
-authRouter.get('/me', requireAuth, (req, res) => {
-  res.json({
-    user: req.user,
-    mode: currentDataMode() === 'demo' ? 'demo' : 'sql',
-    lang: getUserLang(req.user.username) || '',
-  });
+authRouter.get('/me', requireAuth, async (req, res, next) => {
+  try {
+    res.json({
+      user: req.user,
+      mode: currentDataMode() === 'demo' ? 'demo' : 'sql',
+      lang: await langFor(req.user),
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 /** Trang login hỏi xem có bật tài khoản khách không (không trả tài khoản/mật khẩu).

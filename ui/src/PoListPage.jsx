@@ -423,6 +423,11 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
           items={placeItems}
           onClose={() => setPlaceItems(null)}
           onDone={placed}
+          /* Chưa khai báo dãy kệ: đóng hộp lên kệ, mở thẳng mục Cài đặt → Dãy kệ */
+          onConfigureRacks={() => {
+            setPlaceItems(null);
+            setSettings('racks');
+          }}
         />
       )}
 

@@ -1,9 +1,9 @@
 import cors from 'cors';
 import express from 'express';
 
-import { config, useDatabase } from './config.mjs';
+import { config, useBiDatabase, useDatabase } from './config.mjs';
 import { currentDataMode } from './data-mode.mjs';
-import { closePool, pingDatabase } from './db.mjs';
+import { closeBiPool, closePool, pingBiDatabase, pingDatabase } from './db.mjs';
 import { authRouter } from './auth.mjs';
 import { adminRouter } from './admin.mjs';
 import { apiRouter } from './routes.mjs';
@@ -22,7 +22,13 @@ app.get('/health', async (_req, res) => {
   }
   try {
     await pingDatabase();
-    res.json({ ok: true, mode: 'sql', dataMode: currentDataMode() });
+    res.json({
+      ok: true,
+      mode: 'sql',
+      dataMode: currentDataMode(),
+      /* 'on' = đã khai báo máy chủ chứa bi_stock; chi tiết lỗi kết nối xem log máy chủ. */
+      bi: useBiDatabase ? 'on' : 'off',
+    });
   } catch (error) {
     res.status(503).json({ ok: false, mode: 'sql', message: error.message });
   }
@@ -37,9 +43,13 @@ app.use((_req, res) => {
 });
 
 app.use((error, _req, res, _next) => {
-  console.error('[api]', error);
-  res.status(500).json({
-    error: { code: 'INTERNAL_ERROR', message: error?.message ?? 'Lỗi máy chủ' },
+  const status = Number(error?.status) >= 400 ? Number(error.status) : 500;
+  if (status >= 500) console.error('[api]', error);
+  res.status(status).json({
+    error: {
+      code: status < 500 && typeof error?.code === 'string' ? error.code : 'INTERNAL_ERROR',
+      message: error?.message ?? 'Lỗi máy chủ',
+    },
   });
 });
 
@@ -53,6 +63,15 @@ const server = app.listen(config.port, config.host, () => {
     pingDatabase()
       .then(() => console.info('[api] đã kết nối SQL Server'))
       .catch((error) => console.warn('[api] chưa kết nối được SQL Server:', error.message));
+
+    if (useBiDatabase) {
+      console.info('[api] máy chủ tồn kho bi_stock:', config.biDb.server, config.biDb.database);
+      pingBiDatabase()
+        .then(() => console.info('[api] đã kết nối máy chủ tồn kho'))
+        .catch((error) => console.warn('[api] chưa kết nối được máy chủ tồn kho:', error.message));
+    } else {
+      console.info('[api] chưa khai báo máy chủ tồn kho (BI_DB_SERVER) — khối tồn kho dùng số mẫu');
+    }
   } else if (demoStore.isReady()) {
     console.info('[api] chế độ DỮ LIỆU DEMO (chưa cấu hình DB_SERVER)');
   } else {
@@ -62,7 +81,10 @@ const server = app.listen(config.port, config.host, () => {
 
 const shutdown = async () => {
   server.close();
-  await closePool().catch(() => undefined);
+  await Promise.all([
+    closePool().catch(() => undefined),
+    closeBiPool().catch(() => undefined),
+  ]);
   process.exit(0);
 };
 
