@@ -105,7 +105,7 @@ export const getDemoKpi = () => {
 
 const FIELD = {
   receipts: ['style', 'matType', 'matNo', 'matName', 'pmcDate', 'supplyDate', 'rcvDate', 'po', 'status', 'gap'],
-  stock: ['style', 'matLot', 'matType', 'matNo', 'matName', 'poWhDate', 'days', 'qty'],
+  stock: ['style', 'matLot', 'matType', 'matNo', 'matName', 'wh', 'poWhDate', 'days', 'qty'],
 };
 
 /** Tổng của một tập dòng (dùng khi bảng chi tiết đang lọc theo tháng). */
@@ -117,6 +117,7 @@ const totalsOf = (type, rows) => {
     let dayCount = 0;
     rows.forEach((row) => {
       qtySum += Number(row.qty) || 0;
+      if (row.days === null || row.days === undefined) return; /* lô chưa rõ ngày nhập: không tính vào trung bình */
       const days = Number(row.days);
       if (!Number.isFinite(days)) return;
       daySum += days;

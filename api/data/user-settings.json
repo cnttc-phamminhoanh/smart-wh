@@ -2,79 +2,39 @@
   "10260": {
     "shelf": [
       {
-        "key": "POGI261112008|1|M11101H00003",
-        "at": "2026-12-08T01:40:52.717Z",
+        "key": "POGI260918002|5|M11201A00012",
+        "at": "2026-12-09T09:43:57.768Z",
         "row": {
-          "key": "POGI261112008|1|M11101H00003",
-          "po_no": "POGI261112008",
-          "po_id": 1,
-          "mat_no": "M11101H00003",
-          "mat_name": "SNP Terry TE10480 Regular Finish JOY-F27-ALL-NFA1081A-82C18P245G-64inch cuttable width PRINT ON JERSEY SIDE (FLAT SIDE)",
-          "qty": 8311
-        }
-      },
-      {
-        "key": "POGI261106007|1|M11101H00002",
-        "at": "2026-12-07T08:16:21.309Z",
-        "row": {
-          "key": "POGI261106007|1|M11101H00002",
-          "po_no": "POGI261106007",
-          "po_id": 1,
-          "mat_no": "M11101H00002",
-          "mat_name": "SNP Terry TE10480 Regular Finish JOY-F27-ALL-NFA1008A-82C18P245G-64inch cuttable width",
-          "qty": 1494
-        }
-      },
-      {
-        "key": "POGI261112025|1|M11101H00002",
-        "at": "2026-12-07T06:27:47.451Z",
-        "row": {
-          "key": "POGI261112025|1|M11101H00002",
-          "po_no": "POGI261112025",
-          "po_id": 1,
-          "mat_no": "M11101H00002",
-          "mat_name": "SNP Terry TE10480 Regular Finish JOY-F27-ALL-NFA1008A-82C18P245G-64inch cuttable width",
-          "qty": 148
-        }
-      },
-      {
-        "key": "POGI261106008|1|M11101H00002",
-        "at": "2026-12-07T06:18:00.847Z",
-        "row": {
-          "key": "POGI261106008|1|M11101H00002",
-          "po_no": "POGI261106008",
-          "po_id": 1,
-          "mat_no": "M11101H00002",
-          "mat_name": "SNP Terry TE10480 Regular Finish JOY-F27-ALL-NFA1008A-82C18P245G-64inch cuttable width",
-          "qty": 7451
-        }
-      },
-      {
-        "key": "POGI261112027|1|M11101H00002",
-        "at": "2026-12-07T04:27:45.382Z",
-        "row": {
-          "key": "POGI261112027|1|M11101H00002",
-          "po_no": "POGI261112027",
-          "po_id": 1,
-          "mat_no": "M11101H00002",
-          "mat_name": "SNP Terry TE10480 Regular Finish JOY-F27-ALL-NFA1008A-82C18P245G-64inch cuttable width",
-          "qty": 506
+          "key": "POGI260918002|5|M11201A00012",
+          "po_no": "POGI260918002",
+          "po_id": 5,
+          "mat_no": "M11201A00012",
+          "mat_name": "CVC 1x1RIB X5C SANDDRIFT-60C/37P/3ELA180G-63inch cuttable width K0375",
+          "qty": 42,
+          "rolls": "1",
+          "boxes": "",
+          "color": "pink",
+          "note": ""
         }
       },
       {
         "key": "POGI261114026|1|M11101C00003",
-        "at": "2026-12-07T03:15:52.941Z",
+        "at": "2026-12-09T09:42:21.792Z",
         "row": {
           "key": "POGI261114026|1|M11101C00003",
           "po_no": "POGI261114026",
           "po_id": 1,
           "mat_no": "M11101C00003",
           "mat_name": "TE10481-Absorbent Mass Bath Terry-85C15P215G-CW: 65 inch-BR91119",
-          "qty": 1174
+          "qty": 1174,
+          "rolls": "",
+          "boxes": "",
+          "color": "orange",
+          "note": ""
         }
       }
     ],
-    "updatedAt": "2026-12-08T01:40:52.719Z"
+    "updatedAt": "2026-12-09T09:43:57.769Z"
   },
   "11384": {
     "shelf": [

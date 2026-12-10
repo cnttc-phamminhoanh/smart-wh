@@ -1,14 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ChevronDown, Expand, MapPin, RefreshCw, Search, Shrink, Trash2, X,
+  ChevronDown, Expand, RefreshCw, Search, Shrink, Trash2, X,
 } from 'lucide-react';
 
 import { api } from '../api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import useAutoRefresh from '../lib/useAutoRefresh.js';
 import { formatDate, formatNumber } from '../lib/format.js';
-import { materialsText, warehouseLabel } from '../lib/warehouse.js';
+import { colorLabel, materialsText, warehouseLabel } from '../lib/warehouse.js';
 
 /** Cột nhãn dãy nằm bên trái (<= cột này) là làn trái, bên phải là làn phải. */
 const LANE_SPLIT = 16;
@@ -70,7 +70,8 @@ const RackBody = memo(function RackBody({
                   onClick={() => onPick(cell.loc)}
                 >
                   <b className="wp-n">{cell.slot}</b>
-                  {pct > 0 && <span className="wp-pct">{pct}%</span>}
+                  {/* Mức đầy kiểu "pin": thanh nhỏ ở đáy ô, đầy dần theo % đã đo */}
+                  {pct > 0 && <span className="wp-gauge" style={{ '--pct': pct }} aria-hidden="true" />}
                   {bag.length > 1 && <i>{bag.length}</i>}
                 </button>
               );
@@ -705,7 +706,8 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
           <div className="wh-drawer-head">
             <div>
               <span className="wh-drawer-label">{t('wh.locTitle')}</span>
-              <code>{openLoc}</code>
+              {/* key theo ô: đổi ô là nháy lại tên, khớp nhịp với ô sáng trên sơ đồ */}
+              <code key={openLoc}>{openLoc}</code>
               {openCell && <span className="wh-drawer-sub">{openCell.rack} · {t('wh.layerShort', { n: openCell.layer })}</span>}
             </div>
             <button type="button" className="btn-icon" onClick={() => setOpenLoc('')}
@@ -763,9 +765,9 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
                   {entry.qty != null && <span className="wh-item-qty">{formatNumber(entry.qty)} {entry.unit}</span>}
                   <span className="wh-item-detail">
                     {[
-                      entry.rolls != null ? `${formatNumber(entry.rolls)} ${t('wh.rollQty')}` : null,
-                      entry.boxes != null ? `${formatNumber(entry.boxes)} ${t('wh.boxQty')}` : null,
-                      entry.color || null,
+                      entry.rolls != null ? `${formatNumber(entry.rolls)} ${t('wh.unitRollShort')}` : null,
+                      entry.boxes != null ? `${formatNumber(entry.boxes)} ${t('wh.unitBoxShort')}` : null,
+                      colorLabel(entry.color, t) || null,
                       entry.note || null,
                     ].filter(Boolean).join(' · ') || t('wh.detailDash')}
                   </span>
@@ -782,10 +784,6 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
                 </div>
               </div>
             ))}
-          </div>
-          <div className="wh-drawer-foot">
-            <MapPin size={12} />
-            {t('wh.locHint')}
           </div>
         </aside>
       )}

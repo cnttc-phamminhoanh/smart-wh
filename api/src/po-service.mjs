@@ -485,8 +485,10 @@ export const getPoList = async ({
       cacheStore(cacheKey, entry);
     }
 
+    /* Ẩn khỏi danh sách PO khi dòng đó đã nằm trên kệ VÀ đã về đủ số lượng.
+       Dòng mới lên kệ một phần (tạm nhập < số lượng đặt) vẫn hiện, để còn xếp tiếp khi hàng về thêm. */
     const visible = placedKeys && placedKeys.size
-      ? entry.rows.filter((row) => !placedKeys.has(keyOfRow(row)))
+      ? entry.rows.filter((row) => !(placedKeys.has(keyOfRow(row)) && !isShortage(row)))
       : entry.rows;
     const shown = shortage ? visible.filter(isShortage) : visible;
 
@@ -530,7 +532,7 @@ export const getPoList = async ({
         && (allDates || matchWindow(row, window)),
     )
     .map(normalizeRow)
-    .filter((row) => !(placedKeys && placedKeys.size) || !placedKeys.has(keyOfRow(row)))
+    .filter((row) => !(placedKeys && placedKeys.size) || !(placedKeys.has(keyOfRow(row)) && !isShortage(row)))
     .filter((row) => !shortage || isShortage(row));
 
   const direction = sortDirection === 'ASC' ? 1 : -1;

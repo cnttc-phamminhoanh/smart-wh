@@ -2922,18 +2922,19 @@
 .wh-legend i { width: 9px; height: 9px; border-radius: 3px; border: 1px solid #e5e2ec; background: #f4f3f7; }
 .wh-legend i[data-kind="used"] { background: linear-gradient(180deg, #a884ec, #7b4fd0); border-color: #7b4fd0; }
 .wh-legend i[data-kind="hit"] { background: #fff; border-color: #e79a12; box-shadow: 0 0 0 1.5px rgba(240, 165, 30, 0.5); }
-/* Thang màu mức đầy: xanh lá → vàng → cam → đỏ */
+/* Thang màu mức đầy: tím nhạt dần đậm, gần đầy thì ngả mơ/hồng phấn (khớp vạch trong ô) */
 .wh-legend-fill { gap: 3px !important; }
 .wh-legend-fill em { font-style: normal; margin-right: 2px; }
-.wh-legend i[data-fill="low"] { background: #ecf7ef; border-color: #a9d8b6; }
-.wh-legend i[data-fill="mid"] { background: #fbf6dd; border-color: #e2ce86; }
-.wh-legend i[data-fill="high"] { background: #fdf0e5; border-color: #eeb285; }
-.wh-legend i[data-fill="full"] { background: #fcebeb; border-color: #e9a5a5; }
+.wh-legend i[data-fill="low"] { background: #f4eeff; border-color: #e6dbfa; }
+.wh-legend i[data-fill="mid"] { background: #ded0fa; border-color: #cdb9f7; }
+.wh-legend i[data-fill="high"] { background: #ffc79b; border-color: #ffb884; }
+.wh-legend i[data-fill="full"] { background: #ffa9b8; border-color: #ff97a9; }
 
 .wh-empty { padding: 14px; text-align: center; color: #8f7fa6; font-size: 11.5px; }
 .wh-error { padding: 8px 10px; border-radius: 10px; background: #fff1f4; color: #c0392b; font-size: 11.5px; }
 
 /* Bảng xem nhanh ô đang chọn */
+@keyframes whDrawerIn { from { opacity: 0; transform: translateY(14px) scale(0.99); } to { opacity: 1; transform: none; } }
 .wh-drawer {
   position: fixed;
   right: 18px;
@@ -2943,15 +2944,36 @@
   display: flex;
   flex-direction: column;
   background: #fff;
-  border: 1px solid #e6dcf4;
+  border: 1px solid #f2e6cf;
   border-radius: 16px;
-  box-shadow: 0 26px 60px -28px rgba(60, 30, 90, 0.45);
+  box-shadow: 0 26px 60px -28px rgba(60, 30, 90, 0.4), 0 0 0 3px rgba(240, 176, 70, 0.1);
   z-index: 60;
   overflow: hidden;
+  animation: whDrawerIn 0.2s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wh-drawer { animation: none; }
 }
 .wh-drawer-head { display: flex; align-items: flex-start; justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid #f0e8fa; }
 .wh-drawer-label { display: block; font-size: 9.5px; text-transform: uppercase; letter-spacing: 0.05em; color: #8f7fa6; font-weight: 800; }
-.wh-drawer-head code { font-size: 13px; font-weight: 900; color: #6a3fb0; }
+/* Tên ô nhấp nháy cùng nhịp với ô trên sơ đồ (2 nhịp nhẹ rồi đứng yên) */
+@keyframes whNameBlink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+.wh-drawer-head code {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 7px;
+  background: #ffe8b8;
+  font-size: 13px;
+  font-weight: 900;
+  color: #8a5c05;
+  animation: whNameBlink 0.8s ease-in-out 3;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wh-drawer-head code { animation: none; }
+}
 .wh-drawer-sub { margin-left: 6px; font-size: 10.5px; color: #8f7fa6; }
 .wh-drawer-list { overflow: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 /* Thanh cuộn gọn cho ngăn kéo và hộp thoại chọn ô */
@@ -3026,7 +3048,6 @@
 .wh-item-date[data-future="true"] { color: var(--ink); background: #ffe9a8; border-radius: 999px; padding: 1px 6px; }
 .wh-item-remove { width: 24px; height: 24px; border: none; border-radius: 8px; background: #fff0f4; color: #c0392b; display: grid; place-items: center; cursor: pointer; }
 .wh-item-remove:hover { background: #ffe0e8; }
-.wh-drawer-foot { display: flex; align-items: center; gap: 5px; padding: 7px 12px; border-top: 1px solid #f0e8fa; font-size: 10.5px; color: #8f7fa6; }
 
 /* ---------- Kho F3 — bản card (hai làn kệ, mở/thu từng dãy) ---------- */
 .wh-zbtn.is-text {
@@ -3334,24 +3355,52 @@
   justify-content: center;
   gap: 1px;
 }
-.wp-slot .wp-n { font-size: 9.5px; font-weight: 900; }
-/* Phần trăm đầy hiện ngay trên ô để nhìn tổng quan */
-.wp-slot .wp-pct { font-size: 7.5px; font-weight: 900; letter-spacing: -0.02em; }
-/* Mức đầy: xanh lá → vàng → cam → đỏ */
+.wp-slot .wp-n { font-size: 9.5px; font-weight: 900; position: relative; z-index: 1; }
+/* Ô có đo mức đầy: nhấc số lên một chút để không chạm vạch mức đầy ở đáy */
+.wp-slot[data-fill="true"] { padding-bottom: 4px; }
+/* Mức đầy: vạch mảnh ở đáy ô, dài theo % đã đo. Giữ tông tím nhạt cho hợp theme,
+   chỉ ngả màu ấm (mơ → hồng phấn) khi ô đã gần đầy để còn cảnh báo được. */
+.wp-gauge {
+  position: absolute;
+  left: 2.5px;
+  right: 2.5px;
+  bottom: 2.5px;
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.wp-gauge::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: calc(var(--pct, 0) * 1%);
+  border-radius: 2px;
+  background: linear-gradient(90deg, #fdfaff, #e8dcff);
+}
+/* Ngả màu ấm dần khi gần đầy — vẫn là màu phấn, không phải đèn giao thông */
+.wp-slot[data-level="high"] .wp-gauge::after { background: linear-gradient(90deg, #ffe9d2, #ffc79b); }
+.wp-slot[data-level="full"] .wp-gauge::after { background: linear-gradient(90deg, #ffdde3, #ffa9b8); }
+/* Mức đầy: xanh lá → vàng → cam → đỏ (chỉ dùng cho ô chưa có hàng) */
 .wp-slot[data-fill="true"][data-level="low"] { background: #ecf7ef; border-color: #a9d8b6; color: #2e7a4a; }
 .wp-slot[data-fill="true"][data-level="mid"] { background: #fbf6dd; border-color: #e2ce86; color: #8a6a10; }
 .wp-slot[data-fill="true"][data-level="high"] { background: #fdf0e5; border-color: #eeb285; color: #a35c22; }
 .wp-slot[data-fill="true"][data-level="full"] { background: #fcebeb; border-color: #e9a5a5; color: #ad3c3c; }
 .wp-slot[data-used="true"] {
-  border-color: #6f45c4;
-  background: linear-gradient(180deg, #a884ec, #7b4fd0);
+  border-color: #8a63d6;
+  background: linear-gradient(180deg, #b699f2, #8f66dd);
   color: #fff;
   cursor: pointer;
-  box-shadow: 0 1px 3px rgba(90, 55, 150, 0.3);
+  box-shadow: 0 1px 3px rgba(90, 55, 150, 0.24);
 }
-.wp-slot[data-used="true"]:not([data-fill="true"]) .wp-pct { color: #fff; opacity: 0.92; }
-/* Ô đã đo mức đầy: chữ % lấy đúng màu của mức đầy, không dùng chữ trắng trên nền nhạt */
-.wp-slot[data-fill="true"] .wp-pct { color: currentColor; opacity: 1; }
+/* Ô có hàng và có đo mức đầy vẫn giữ nền tím (mức đầy đọc qua vạch ở đáy) */
+.wp-slot[data-used="true"][data-fill="true"] {
+  background: linear-gradient(180deg, #b699f2, #8f66dd);
+  border-color: #8a63d6;
+  color: #fff;
+}
 /* Ô tìm thấy: viền vàng + nháy nhẹ 4 nhịp rồi đứng yên (không nháy mãi cho đỡ chói) */
 @keyframes wpHitPulse {
   0%, 100% { box-shadow: 0 0 0 2px rgba(240, 165, 30, 0.55); }
@@ -3365,11 +3414,37 @@
   animation: wpHitPulse 1.05s ease-in-out 4;
 }
 /* Ô đang mở thì ưu tiên viền hồng */
-.wp-slot[data-hit="true"][data-open="true"] { background-color: #ffeaf3; animation: none; }
+.wp-slot[data-hit="true"][data-open="true"] { background-color: #ffeaf3; }
 @media (prefers-reduced-motion: reduce) {
   .wp-slot[data-hit="true"] { animation: none; }
 }
-.wp-slot[data-open="true"] { border-color: #ff3d86; box-shadow: 0 0 0 2px rgba(255, 61, 134, 0.6); }
+/* Ô đang xem: viền vàng đậm + nháy 3 nhịp (có nhịp sáng lên) để bắt mắt ngay */
+@keyframes wpOpenPulse {
+  0% {
+    box-shadow: 0 0 0 2px #f0a72a, 0 0 0 5px rgba(240, 167, 42, 0.32), 0 6px 14px rgba(140, 95, 15, 0.26);
+    filter: brightness(1.06);
+  }
+  45% {
+    box-shadow: 0 0 0 3px #ffc247, 0 0 0 10px rgba(240, 167, 42, 0.13), 0 8px 20px rgba(140, 95, 15, 0.32);
+    filter: brightness(1.16) saturate(1.08);
+  }
+  100% {
+    box-shadow: 0 0 0 2px #eda324, 0 0 0 6px rgba(240, 167, 42, 0.2), 0 6px 16px rgba(140, 95, 15, 0.26);
+    filter: brightness(1.04);
+  }
+}
+.wp-slot[data-open="true"] {
+  position: relative;
+  z-index: 3;
+  border-color: #eda324;
+  animation: wpOpenPulse 0.8s ease-in-out 3 both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wp-slot[data-open="true"] {
+    animation: none;
+    box-shadow: 0 0 0 2px #eda324, 0 0 0 6px rgba(240, 167, 42, 0.2);
+  }
+}
 .wp-slot i {
   position: absolute;
   top: -5px;
@@ -3484,8 +3559,9 @@
 .wp-hint-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .wp-hint .wh-legend { margin: 0; font-size: 10px; }
 /* ---------- Hộp thoại xếp kệ — chọn ô ngay trên sơ đồ ---------- */
-/* Hộp thoại rộng gần hết màn hình để sơ đồ kệ có chỗ thở, không bị chèn ép chồng chữ */
-.place-modal.is-wide { width: min(1560px, 99vw); height: min(94vh, 1000px); max-height: 94vh; }
+/* Sơ đồ chỉ vẽ những dãy người dùng đã khai báo, nên hộp thoại không cần rộng hết màn hình:
+   giữ vừa phải, cao theo nội dung (tối đa 92vh) để không còn mảng trắng dưới sơ đồ. */
+.place-modal.is-wide { width: min(1180px, 96vw); height: auto; max-height: 92vh; }
 .pk-top {
   display: flex;
   align-items: center;
@@ -3670,7 +3746,8 @@ button.pk-date:hover { border-color: var(--brand); }
 }
 .pk-cal-today:hover { background: var(--brand-soft); }
 
-.pk-body { display: grid; grid-template-columns: 288px minmax(0, 1fr); min-height: 0; flex: 1 1 auto; }
+/* Cột trái rộng hơn để đủ chỗ cho đơn vị + số lượng + bảng màu + ghi chú của từng PO */
+.pk-body { display: grid; grid-template-columns: 330px minmax(0, 1fr); min-height: 0; flex: 1 1 auto; }
 
 /* Chưa khai báo dãy kệ: không vẽ sơ đồ, chỉ nhắc đi cấu hình trước. */
 .pk-need-racks {
@@ -3787,12 +3864,13 @@ button.pk-date:hover { border-color: var(--brand); }
 .pk-chip button:hover { color: #d6336c; }
 .pk-empty { font-size: 10px; color: #a294b8; }
 
-.pk-map { overflow: auto; padding: 12px 12px 10px; min-height: 0; }
+.pk-map { overflow: auto; padding: 12px 12px 10px; min-height: 0; align-content: start; }
 /* Giữ mỗi thẻ kệ đủ rộng để mã kệ / số ô / thanh tiến trình không đè lên nhau.
    Màn hình hẹp thì sơ đồ tự cuộn ngang, hai làn không chồng lên nhau. */
-.pk-map .wp-lane-list .wp-rack { min-width: 330px; }
-/* Làn trái (A, B, D, G) có dãy dài tới 96 ô nên rộng hơn; làn phải (C, D) giữ nguyên độ rộng cũ */
-.pk-map .wp-lanes { grid-template-columns: minmax(348px, 1fr) 18px 480px; }
+.pk-map .wp-lane-list .wp-rack { min-width: 300px; }
+/* Hai làn chia đều phần còn lại; chỉ còn một làn thì làn đó chiếm hết, không để lại khoảng trống */
+.pk-map .wp-lanes { grid-template-columns: minmax(300px, 1fr) 14px minmax(300px, 1fr); align-content: start; }
+.pk-map .wp-lanes[data-single="true"] { grid-template-columns: minmax(0, 1fr); }
 .pk-warn {
   font-style: normal;
   font-size: 10px;
@@ -3869,8 +3947,17 @@ button.pk-date:hover { border-color: var(--brand); }
   background: #f0436e;
   flex: 0 0 auto;
 }
-/* Mỗi PO chọn được ô nào trong danh sách ô đã chọn */
-.pk-po-slot { display: flex; align-items: center; gap: 6px; margin-top: 2px; min-width: 0; }
+/* Mỗi PO chọn được ô nào trong danh sách ô đã chọn.
+   Xuống dòng thay vì ép hẹp: thêm nhiều ô cho một PO thì hàng chip tự tràn xuống dưới,
+   không đẩy ô chọn / nút "Thêm ô" ra ngoài và không đè lên nhau. */
+.pk-po-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin-top: 2px;
+  min-width: 0;
+}
 .pk-po-slot > span { font-size: 9px; font-weight: 900; letter-spacing: 0.04em; color: #a294b8; white-space: nowrap; }
 /* Ô của PO: nút tự vẽ để danh sách xổ xuống đồng bộ với giao diện */
 .pk-slotsel {
@@ -4124,6 +4211,49 @@ button.pk-date:hover { border-color: var(--brand); }
   font-weight: 900;
   display: grid;
   place-items: center;
+}
+/* Dòng nhắc ô đã chọn mà trong đó đã có hàng sẵn: tông tím để khác dòng "dùng chung PO" */
+.pk-map-share[data-kind="stock"] .pk-map-share-item {
+  background: #f3ecff;
+  border-color: #cbb0f5;
+  color: #5f3fa8;
+}
+.pk-map-share[data-kind="stock"] .pk-map-share-item b { background: #8f66dd; }
+/* Số % đầy của ô đã có hàng: chữ nhỏ ở góc phải dưới, đọc được trên nền tím */
+.pk-map .wp-slot .wp-cap {
+  position: absolute;
+  right: 4px;
+  bottom: 1.5px;
+  z-index: 2;
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: rgba(255, 255, 255, 0.88);
+  pointer-events: none;
+}
+.pk-map .wp-slot[data-pick="true"] .wp-cap { color: #8a5a00; }
+/* Ô kín 100%: % đầy đặt trên nền trắng mờ để không bị vạch chéo che */
+.pk-map .wp-slot[data-full="true"] .wp-cap {
+  color: #5b3f92;
+  background: rgba(255, 255, 255, 0.82);
+  border-radius: 3px;
+  padding: 0 2px;
+  right: 3px;
+  bottom: 2px;
+}
+/* Ô đã kín 100%: khoá lại, gạch chéo mờ để thấy ngay là không xếp thêm được */
+.pk-map .wp-slot[data-full="true"] {
+  cursor: not-allowed;
+  filter: saturate(0.45) brightness(1.02);
+  opacity: 0.72;
+}
+.pk-map .wp-slot[data-full="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: repeating-linear-gradient(135deg, rgba(255, 255, 255, 0.45) 0 5px, rgba(255, 255, 255, 0) 5px 10px);
+  pointer-events: none;
 }
 .pk-note { font-style: normal; font-size: 10px; font-weight: 800; color: #8a7aa3; }
 /* Ô đã chọn nhưng chưa chia cho PO nào: nền vàng nhạt, viền nét đứt */
@@ -4467,7 +4597,7 @@ button.pk-date:hover { border-color: var(--brand); }
 }
 .db-pie-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 9px;
   min-width: 0;
   padding: 5px 6px;
@@ -4489,44 +4619,30 @@ button.pk-date:hover { border-color: var(--brand); }
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: 12.5px;
   font-weight: 900;
   color: var(--ink);
   pointer-events: none;
-  /* Chừa chỗ cho dòng loại vật tư bên dưới chữ M1–M6 */
-  padding-bottom: 11px;
 }
-.db-pie small {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  top: 50%;
-  margin-top: 5px;
-  text-align: center;
-  font-size: 6.3px;
-  line-height: 1;
-  letter-spacing: -.1px;
+/* Tên loại vật tư: để ngoài vòng, cạnh các số năm — chữ 9.5px đọc được,
+   dài quá thì cắt bằng dấu … chứ không thu nhỏ chữ như trước. */
+.db-pie-type {
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 800;
+  line-height: 1.2;
   color: var(--ink-3);
-  pointer-events: none;
-  white-space: nowrap;
+  letter-spacing: -.1px;
+  max-width: 100%;
+  /* Chỗ hẹp thì xuống 2 dòng, không thu nhỏ chữ và không cắt cụt kiểu "Vải may đồ tr…" */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  /* Lòng vòng chiếm ~62% đường kính: bó chữ trong khoảng đó để không đè lên vành */
-  padding: 0;
-  max-width: 62%;
-}
-
-/* Màn hẹp: vòng nhỏ hơn → chữ loại vật tư nhỏ theo để vẫn nằm trong lòng vòng */
-@media (max-width: 1280px) {
-  .db-pie small { font-size: 6px; margin-top: 4px; }
-}
-/* Hẹp hơn nữa thì lòng vòng không đủ chỗ cho tên loại: ẩn hẳn, chỉ giữ mã nhóm cho gọn */
-@media (max-width: 1220px) {
-  .db-pie small { display: none; }
-  .db-pie b { padding-bottom: 0; }
 }
 .db-pie-item[data-picked] { background: #faf6ff; box-shadow: inset 0 0 0 1.5px #e3d3fb; }
-.db-pie-years { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+/* Cao bằng nhau để tên loại luôn nằm cùng một độ cao dù nhóm có 1 hay 2 năm */
+.db-pie-years { display: flex; flex-direction: column; justify-content: flex-start; gap: 2px; min-width: 0; padding-top: 9px; }
 .db-pie-years span {
   display: flex;
   align-items: center;
@@ -4538,7 +4654,7 @@ button.pk-date:hover { border-color: var(--brand); }
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.db-pie-years i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.db-pie-years i { width: 9px; height: 9px; border-radius: 2px; flex: none; }
 /* Tên năm ở chú thích và ở danh sách cạnh vòng tròn đều bấm được → lọc bảng Chi tiết tồn kho */
 .db-year-btn {
   display: inline-flex;
@@ -4559,7 +4675,7 @@ button.pk-date:hover { border-color: var(--brand); }
   cursor: pointer;
   transition: background .15s ease, border-color .15s ease, color .15s ease;
 }
-.db-year-btn i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.db-year-btn i { width: 9px; height: 9px; border-radius: 2px; flex: none; }
 .db-year-btn:hover { background: rgba(150, 120, 200, .12); }
 .db-year-btn[data-aged="true"] { color: #c2611f; }
 .db-year-btn[data-picked="true"] { background: #f7f0ff; border-color: #e3d3fb; color: #6b4bb0; }
@@ -4618,8 +4734,9 @@ button.pk-date:hover { border-color: var(--brand); }
 .db-strip[data-idle] { border-top-color: var(--line); }
 .db-strip strong { font-size: 10px; font-weight: 900; color: var(--ink); }
 .db-strip span { display: inline-flex; align-items: center; gap: 4px; }
-.db-strip i { width: 7px; height: 7px; border-radius: 2px; flex: none; }
-.db-strip b { font-size: 10px; font-weight: 900; color: var(--ink); }
+.db-strip i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+/* Số tiền ăn theo màu năm của dòng đó (màu chữ đặt ở span) */
+.db-strip b { font-size: 10px; font-weight: 900; color: inherit; }
 .db-strip em { font-style: normal; color: var(--faint); }
 .db-strip-hint { color: var(--faint); font-weight: 600; }
 
@@ -4629,51 +4746,68 @@ button.pk-date:hover { border-color: var(--brand); }
 .db-pie-tip {
   position: fixed;
   z-index: 60;
-  width: 272px;
-  padding: 9px 11px 8px;
+  width: 300px;
+  padding: 10px 12px 9px;
   border-radius: 14px;
-  border: 1px solid #e3d3fb;
-  background: rgba(255, 255, 255, .97);
-  box-shadow: 0 12px 28px rgba(90, 60, 150, .16);
+  border: 1px solid #ddc9fb;
+  /* Trắng đặc: nền cũ hơi trong nên vòng tròn phía sau lộ qua, số tháng bị rối mắt */
+  background: #fff;
+  box-shadow: 0 14px 34px rgba(80, 50, 140, .22);
   pointer-events: none;
   animation: dbTipIn .07s ease-out;
 }
 @keyframes dbTipIn { from { opacity: 0; } to { opacity: 1; } }
 .db-pie-tip-head { display: flex; align-items: baseline; gap: 6px; }
-.db-pie-tip-head b { font-size: 11px; font-weight: 900; color: var(--ink); }
+.db-pie-tip-head b { font-size: 11.5px; font-weight: 900; color: var(--ink); }
 .db-pie-tip-head small { font-size: 9px; font-weight: 700; color: var(--muted); }
+/* Nhãn năm của khung tháng: để không ai phải đoán 12 tháng này của năm nào */
+.db-pie-tip-head .db-pie-tip-year {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: #f1e9fd;
+  color: var(--violet-ink);
+  font-size: 9px;
+  font-weight: 900;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+/* Chấm màu năm: cùng màu với lát vòng tròn + ghi chú, để khung 12 tháng đọc ra ngay */
+.db-pie-tip-head .db-pie-tip-year i { display: block; width: 7px; height: 7px; border-radius: 50%; }
 .db-pie-tip-head strong {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 900;
   color: var(--violet-ink);
   font-variant-numeric: tabular-nums;
 }
-.db-pie-tip-sub { display: block; margin: 1px 0 6px; font-size: 9px; font-weight: 700; color: var(--muted); }
 /* Tháng 1–6 xếp cột trái, 7–12 cột phải để đọc từ trên xuống như lịch */
 .db-pie-tip-months {
   display: grid;
+  margin-top: 8px;   /* tách hàng tháng 1 / tháng 7 khỏi dòng tiêu đề phía trên */
   grid-auto-flow: column;
   grid-template-rows: repeat(6, minmax(0, auto));
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 2px 12px;
+  gap: 4px 14px;
 }
 .db-pie-tip-m {
   display: grid;
-  grid-template-columns: 12px 1fr auto;
+  grid-template-columns: 13px 1fr auto;
   align-items: center;
   gap: 5px;
-  font-size: 9px;
+  font-size: 9.5px;
   font-weight: 700;
-  color: var(--muted);
+  color: var(--ink);
 }
-.db-pie-tip-m em { font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.db-pie-tip-m em { font-style: normal; color: #6b5f80; font-variant-numeric: tabular-nums; }
 .db-pie-tip-m > i {
   position: relative;
   display: block;
-  height: 6px;
-  border-radius: 3px;
-  background: #ece5f8;
+  height: 8px;
+  border-radius: 4px;
+  background: #e7dcf7;
   overflow: hidden;
 }
 .db-pie-tip-m > i > i {
@@ -4681,10 +4815,11 @@ button.pk-date:hover { border-color: var(--brand); }
   top: 0;
   bottom: 0;
   left: 0;
-  border-radius: 3px;
+  border-radius: 4px;
   background: linear-gradient(90deg, #b79bfc, #9b7af0);
 }
-.db-pie-tip-m b { font-size: 9.5px; font-weight: 900; color: var(--ink); font-variant-numeric: tabular-nums; }
+/* Màu cột tháng do JSX gán theo năm đang xem (giống màu lát vòng tròn / ghi chú) */
+.db-pie-tip-m b { font-size: 10px; font-weight: 900; color: var(--ink); font-variant-numeric: tabular-nums; }
 .db-pie-tip-m[data-zero] { opacity: .45; }
 
 .db-empty { font-size: 10.5px; color: var(--faint); padding: 14px 0; text-align: center; }.db-footer { margin: 0; font-size: 9.5px; font-weight: 600; color: var(--faint); }
@@ -4828,6 +4963,18 @@ button.pk-date:hover { border-color: var(--brand); }
 .db-table td.is-num { text-align: right; font-variant-numeric: tabular-nums; }
 .db-table td.is-code { font-weight: 800; color: var(--ink); letter-spacing: 0.01em; }
 .db-cell-long { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Cột Kho: 101 là kho chính, 122 là hàng đã nhận nhưng chưa chuyển sang 101 → tô màu khác cho dễ thấy. */
+.db-cell-wh {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #5b45a8;
+  background: #efeafc;
+}
+.db-cell-wh.is-tmp { color: #9a5b0b; background: #fdf0dc; }
 .db-cell-stack { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .db-cell-stack b {
   font-size: 10.5px;
@@ -5472,29 +5619,100 @@ button.pk-date:hover { border-color: var(--brand); }
 .user-menu-tick { color: transparent; flex: none; }
 .user-menu-tick[data-on="true"] { color: var(--brand-ink); }
 
-/* ---------- Len ke: dong chon o gon + 4 o nhap chi tiet ---------- */
+/* ---------- Len ke: dong chon o gon + khoi chi tiet (don vi, so luong, mau, ghi chu) ---------- */
 .pk-po-slot .pk-slotsel:not(.is-add) { flex: 0 1 auto; min-width: 92px; max-width: 128px; }
-.pk-po-detail {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
-  margin-top: 4px;
+.pk-po-detail { display: flex; flex-direction: column; gap: 5px; margin-top: 5px; }
+.pk-detail-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+/* Chọn đơn vị: cuộn / thùng */
+.pk-unit {
+  display: inline-flex;
+  height: 24px;
+  border: 1px solid #ddd0f4;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #f8f3ff;
+  flex: none;
 }
-.pk-detail-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.pk-detail-field > span {
+.pk-unit button {
+  height: 100%;
+  padding: 0 10px;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: 10px;
+  font-weight: 800;
+  color: #5b3f92;
+  cursor: pointer;
+}
+.pk-unit button:hover { background: #efe6ff; }
+.pk-unit button[data-on="true"] {
+  background: linear-gradient(180deg, #b98cf0, #8b5cf6);
+  color: #fff;
+}
+/* Số lượng: − [ số ] + */
+.pk-amount {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  border: 1px solid #e3d7f4;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+  flex: none;
+}
+.pk-amount button {
+  width: 22px;
+  height: 100%;
+  border: 0;
+  background: #f7f2fe;
+  color: #6b46a8;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.pk-amount button:hover { background: #efe6ff; }
+.pk-amount input {
+  width: 52px;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  text-align: center;
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  color: #3f2f5c;
+}
+.pk-amount input:focus { outline: none; }
+/* Màu: chọn từ bảng màu, không gõ tay */
+.pk-colors { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pk-detail-label {
   font-size: 8.5px;
   font-weight: 900;
   letter-spacing: 0.03em;
   color: #a294b8;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
 }
-.pk-detail-field > input {
-  width: 100%;
-  min-width: 0;
+.pk-color-list { display: flex; flex-wrap: wrap; gap: 3px; min-width: 0; }
+.pk-color {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid #d8cdea;
+  background: var(--c, #fff);
+  cursor: pointer;
+  flex: none;
+}
+.pk-color[data-on="true"] {
+  border-color: transparent;
+  box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #8b5cf6;
+}
+/* Ghi chú: chữ tự do */
+.pk-note { display: flex; flex-direction: column; gap: 2px; }
+.pk-note input {
   height: 24px;
-  padding: 0 6px;
+  padding: 0 7px;
   border: 1px solid #e3d7f4;
   border-radius: 7px;
   background: #fff;
@@ -5502,7 +5720,7 @@ button.pk-date:hover { border-color: var(--brand); }
   font-size: 11px;
   color: #3f2f5c;
 }
-.pk-detail-field > input:focus {
+.pk-note input:focus {
   outline: none;
   border-color: #8b5cf6;
   box-shadow: 0 0 0 3px rgba(139, 92, 246, 0.14);

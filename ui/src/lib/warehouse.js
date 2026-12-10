@@ -19,3 +19,13 @@ export const warehouseLabel = (item, lang) => {
 /** "Vải thường · Vải bo" theo ngôn ngữ đang chọn. */
 export const materialsText = (rack, lang) =>
   (rack?.materials ?? []).map((item) => warehouseLabel(item, lang)).join(' · ');
+
+/**
+ * Màu lưu dưới dạng mã (white, red...) để đổi ngôn ngữ vẫn đúng.
+ * Dữ liệu cũ có thể là chữ tự do → không có trong từ điển thì hiện nguyên văn.
+ */
+export const colorLabel = (value, t) => {
+  if (!value) return '';
+  const text = t(`wh.colorName.${value}`);
+  return text.startsWith('wh.colorName.') ? value : text;
+};

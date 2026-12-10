@@ -71,19 +71,20 @@ const STOCK_YEAR_SPAN = 4;
 /** Bấm vào cả vòng tròn thì lọc sẵn 2 năm gần nhất (mặc định hay xem); muốn 1 năm thì bấm ô số. */
 const CARD_PICK_YEARS = 2;
 const YEAR_COLOR = ['#a78bfa', '#f5c33b', '#ff8a3d', '#ef4d5e'];
+/* Cùng tông nhưng đậm hơn để chữ/số đọc rõ trên nền trắng (màu gốc quá nhạt cho chữ 9px) */
+const YEAR_INK = ['#7c5cd6', '#a97f0c', '#cc5f14', '#cf3444'];
+/** Màu chấm (màu thật của năm) và màu chữ theo năm — dùng chung cho chú thích, dải chi tiết và khung tháng. */
+const yearInk = (index) => YEAR_INK[Math.max(index, 0) % YEAR_INK.length];
 
 /**
  * Nhóm hàng M1–M6 chính là 2 ký tự đầu của "Mã hàng" (cột Mã & tên hàng):
  * M1 = vật liệu bắt đầu bằng M1 (vải may quần áo trẻ em) ... M6.
- * Nhãn tiếng Trung dưới đây chỉ để hiển thị cho dễ đọc, việc lọc dùng đúng tiền tố mã hàng.
+ * Tên nhóm lấy từ i18n (`db.group.M1`…) để hiện đúng ngôn ngữ đang xem;
+ * việc lọc vẫn dùng đúng 2 ký tự đầu của mã hàng.
  */
-const GROUP_MAT_TYPE = {
-  M1: '童装布料',
-  M2: '童装辅料',
-  M3: '童装包材',
-  M4: '玩具布料',
-  M5: '玩具辅料',
-  M6: '玩具包材',
+const groupLabel = (group, t) => {
+  const label = t(`db.group.${group}`);
+  return label.startsWith('db.group.') ? group : label;
 };
 
 const KPI_ICON = {
@@ -159,15 +160,17 @@ const DETAIL_COLUMNS = {
 };
 
 /* Bảng tồn kho khi lấy từ ERP (bi_stock): có cột Style (cust_style) như câu SQL gốc.
-   Số lô của ERP dài (ví dụ 250915006-54-G-F189) nên cột Mat Lot. rộng hơn bản Excel. */
+   Số lô của ERP dài (ví dụ 250915006-54-G-F189) nên cột Mat Lot. rộng hơn bản Excel.
+   Cột Kho cho biết hàng đang nằm ở 101 (kho chính) hay 122 (đã nhận, chưa chuyển sang 101). */
 const STOCK_COLUMNS_ERP = [
-  { key: 'style', label: 'db.col.style', width: '12%' },
-  { key: 'matLot', label: 'db.col.matLot', width: '18%' },
-  { key: 'matType', label: 'db.col.matType', width: '11%', wrap: true },
+  { key: 'style', label: 'db.col.style', width: '11%' },
+  { key: 'matLot', label: 'db.col.matLot', width: '17%' },
+  { key: 'matType', label: 'db.col.matType', width: '10%', wrap: true },
   { key: 'matNoName', label: 'db.col.matNoName', width: '20%', merged: true },
-  { key: 'poWhDate', label: 'db.col.poWh', width: '14%', date: true },
-  { key: 'days', label: 'db.col.days', width: '12%', num: true },
-  { key: 'qty', label: 'db.col.qty', width: '13%', num: true },
+  { key: 'wh', label: 'db.col.wh', width: '7%', plain: true },
+  { key: 'poWhDate', label: 'db.col.poWh', width: '13%', date: true },
+  { key: 'days', label: 'db.col.days', width: '11%', num: true },
+  { key: 'qty', label: 'db.col.qty', width: '11%', num: true },
 ];
 
 /**
@@ -245,6 +248,11 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
       );
     }
     if (col.num) return value === null || value === undefined ? '–' : formatNumber(value);
+    if (col.plain) {
+      return value
+        ? <span className={`db-cell-wh${value === '122' ? ' is-tmp' : ''}`}>{value}</span>
+        : <span className="db-muted">–</span>;
+    }
     if (col.gap) {
       if (value === null || value === undefined) return '–';
       const tone = value < 0 ? 'is-early' : (value > 0 ? 'is-late' : '');
@@ -573,6 +581,9 @@ const DetailTableMemo = memo(DetailTable);
 const TIP_WIDTH = 272;
 const TIP_HEIGHT = 170;
 
+/** 12 tháng theo năm của một nhóm: Map<nhóm, Map<năm, number[12]>> → lấy phần của 1 nhóm. */
+const monthMapFor = (map, group) => map?.get(group) ?? null;
+
 /**
  * Cụm vòng tròn M1–M6 + dải thông tin cuối thẻ + khung tồn kho theo tháng.
  * Tách riêng khỏi trang: rê chuột chỉ vẽ lại đúng cụm nhỏ này, không đụng tới
@@ -584,18 +595,39 @@ const StockPieList = memo(function StockPieList({
   const { t } = useI18n();
   const [focus, showFocus, hideFocus] = useHoverTip({ hideDelay: 110 });
   const [tip, showTip, hideTip] = useHoverTip({ showDelay: 60, hideDelay: 90 });
+  /* Nhớ đang hiện nhóm/năm nào: rê chuột trong cùng một lát thì không cần vẽ lại
+     (onMouseMove bắn liên tục, vẽ lại mỗi lần sẽ giật). */
+  const tipKey = useRef('');
 
   const soleYear = (year) => Boolean(yearPick?.years.length === 1 && yearPick.years[0] === year);
   const yearIndexOf = (year) => years.indexOf(year);
 
+  /** 12 tháng của một nhóm trong 1 năm cụ thể; không có số thì trả 12 số 0. */
+  const monthsOf = (group, year) => monthMapFor(months, group)?.get(year) ?? new Array(12).fill(0);
+  /** Năm mới nhất mà nhóm có hàng — dùng khi rê chuột vào giữa vòng tròn (không trỏ lát nào). */
+  const newestYear = (group) => {
+    const byYear = monthMapFor(months, group);
+    return byYear && byYear.size ? Math.max(...byYear.keys()) : years[0];
+  };
+
   const hover = (event, group) => {
-    const item = event.currentTarget;
+    /* Rê lên lát của năm nào thì hiện 12 tháng của năm đó (lát mang sẵn data-arc-year);
+       rê vào giữa vòng tròn — không trỏ lát nào — thì hiện năm mới nhất đang có hàng. */
+    const arc = event.target?.closest?.('[data-arc-year]');
+    const activeYear = Number(arc?.getAttribute('data-arc-year')) || newestYear(group.group);
+    const list = monthsOf(group.group, activeYear);
+
+    /* Vẫn ở đúng nhóm + năm đó thì thôi, không dựng lại khung nổi. */
+    const key = `${group.group}|${activeYear}`;
+    if (tipKey.current === key) return;
+    tipKey.current = key;
+
+    const item = event.currentTarget.closest('.db-pie-item') ?? event.currentTarget;
     const rect = item.getBoundingClientRect();
     const card = item.closest('.db-card');
     const cardRect = card?.getBoundingClientRect();
     const stripRect = card?.querySelector('.db-strip')?.getBoundingClientRect();
     const gridRect = card?.querySelector('.db-pie-grid')?.getBoundingClientRect();
-    const list = months.get(group.group) ?? new Array(12).fill(0);
 
     /* Neo mép trên vào đầu lưới vòng tròn để rê sang vòng khác khung đứng yên,
        và luôn nằm trong thẻ: không tràn lên hàng KPI, không đè dải thông tin. */
@@ -618,8 +650,12 @@ const StockPieList = memo(function StockPieList({
     const payload = {
       group: group.group,
       total: group.total,
-      /* Khung tháng chỉ có 12 tháng của năm nay, nên đầu khung phải là tổng của 12 tháng đó
-         (không dùng tổng mọi năm của vòng tròn, tránh hai số lệch nhau). */
+      year: activeYear,
+      /* Màu của năm đang xem — lấy đúng màu đã dùng cho lát vòng tròn và ghi chú,
+         để 12 cột tháng trong khung đọc ra ngay là của năm nào. */
+      color: YEAR_COLOR[Math.max(yearIndexOf(activeYear), 0) % YEAR_COLOR.length],
+      ink: yearInk(yearIndexOf(activeYear)),
+      /* Đầu khung là tổng của đúng 12 tháng đang hiện, không phải tổng mọi năm của vòng tròn. */
       monthTotal: list.reduce((sum, usd) => sum + (Number(usd) || 0), 0),
       rows: group.arcs,
       months: list,
@@ -631,6 +667,7 @@ const StockPieList = memo(function StockPieList({
   };
 
   const leave = () => {
+    tipKey.current = '';
     hideFocus();
     hideTip();
   };
@@ -639,6 +676,7 @@ const StockPieList = memo(function StockPieList({
   useEffect(() => {
     if (!focus) return undefined;
     const close = () => {
+      tipKey.current = '';
       hideTip();
       hideFocus();
     };
@@ -658,9 +696,10 @@ const StockPieList = memo(function StockPieList({
               key={group.group}
               role="button"
               tabIndex={0}
-              title={`${group.group} — ${GROUP_MAT_TYPE[group.group] ?? ''} · ${t('db.chart.pickYear')}`}
+              title={`${group.group} — ${groupLabel(group.group, t)} · ${t('db.chart.pickYear')}`}
               data-picked={yearPick?.group === group.group ? 'true' : undefined}
               onMouseEnter={(event) => hover(event, group)}
+              onMouseMove={(event) => hover(event, group)}
               onClick={() => onPickGroup(group.group, pickYears)}
               onKeyDown={(event) => {
                 if (event.key === 'Enter' || event.key === ' ') {
@@ -677,6 +716,7 @@ const StockPieList = memo(function StockPieList({
                     return (
                       <circle
                         key={row.year}
+                        data-arc-year={row.year}
                         cx="22"
                         cy="22"
                         r="18"
@@ -691,9 +731,10 @@ const StockPieList = memo(function StockPieList({
                   })}
                 </svg>
                 <b>{group.group}</b>
-                <small>{GROUP_MAT_TYPE[group.group] ?? ''}</small>
               </div>
               <div className="db-pie-years">
+                {/* Tên loại vật tư để cạnh vòng (có chỗ cho chữ 9px) thay vì nhồi vào lòng vòng 68px */}
+                <em className="db-pie-type" title={groupLabel(group.group, t)}>{groupLabel(group.group, t)}</em>
                 {group.rows.filter((row) => row.usd > 0).map((row) => {
                   const index = yearIndexOf(row.year);
                   return (
@@ -701,9 +742,11 @@ const StockPieList = memo(function StockPieList({
                       key={row.year}
                       type="button"
                       className="db-year-btn"
+                      style={{ color: yearInk(index) }}
+                      data-arc-year={row.year}
                       data-aged={index > 0 ? 'true' : undefined}
                       data-picked={soleYear(row.year) ? 'true' : undefined}
-                      title={`${row.year} — ${GROUP_MAT_TYPE[group.group] ?? ''} · ${t('db.chart.pickYear')}`}
+                      title={`${row.year} — ${groupLabel(group.group, t)} · ${t('db.chart.pickYear')}`}
                       onClick={(event) => {
                         event.stopPropagation();
                         onPickYear(row.year, group.group);
@@ -726,7 +769,7 @@ const StockPieList = memo(function StockPieList({
             {focus.rows.map((row) => {
               const index = yearIndexOf(row.year);
               return (
-                <span key={row.year} data-aged={index > 0 ? 'true' : undefined}>
+                <span key={row.year} data-aged={index > 0 ? 'true' : undefined} style={{ color: yearInk(index) }}>
                   <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
                   {row.year}
                   <b>{formatNumber(Math.round(row.usd))}</b>
@@ -741,18 +784,21 @@ const StockPieList = memo(function StockPieList({
         <div className="db-pie-tip" style={tip.style} role="tooltip">
           <div className="db-pie-tip-head">
             <b>{tip.group}</b>
-            <small>{GROUP_MAT_TYPE[tip.group] ?? ''}</small>
-            <strong>${formatNumber(Math.round(tip.monthTotal ?? tip.total))}</strong>
+            <small>{groupLabel(tip.group, t)}</small>
+            <span className="db-pie-tip-year" style={{ color: tip.ink, background: `${tip.color}22` }}>
+              <i style={{ background: tip.color }} />
+              {tip.year}
+            </span>
+            <strong style={{ color: tip.ink }}>${formatNumber(Math.round(tip.monthTotal ?? tip.total))}</strong>
           </div>
-          <span className="db-pie-tip-sub">{t('db.tip.stockMonthSub')}</span>
           <div className="db-pie-tip-months">
             {tip.months.map((usd, index) => (
               <span className="db-pie-tip-m" key={index} data-zero={usd > 0 ? undefined : 'true'}>
                 <em>{index + 1}</em>
                 <i>
-                  <i style={{ width: `${usd > 0 ? Math.max(4, (usd / tip.max) * 100) : 0}%` }} />
+                  <i style={{ width: `${usd > 0 ? Math.max(4, (usd / tip.max) * 100) : 0}%`, background: tip.color }} />
                 </i>
-                <b>{usd > 0 ? formatNumber(Math.round(usd)) : '–'}</b>
+                <b style={{ color: tip.ink }}>{usd > 0 ? formatNumber(Math.round(usd)) : '–'}</b>
               </span>
             ))}
           </div>
@@ -900,17 +946,20 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
     });
   }, [stockYear, stockYears]);
 
-  /* Tổng quan tồn kho theo tháng của từng nhóm mã (cộng mọi năm đang có hàng).
-     Tính sẵn một lần từ số đã tải, rê chuột là hiện ngay, không hỏi lại máy chủ. */
+  /* Tồn kho theo tháng, tách riêng từng năm: Map<nhóm, Map<năm, 12 tháng>>.
+     Nhờ vậy rê chuột lên lát của năm nào thì khung nổi hiện đúng 12 tháng của năm đó. */
   const stockMonths = useMemo(() => {
     const map = new Map();
     (data?.stockByMonth ?? []).forEach((row) => {
       const group = String(row.group ?? '').toUpperCase();
+      const year = Number(row.year);
       const month = Number(row.month);
-      if (!group || !(month >= 1 && month <= 12)) return;
-      const list = map.get(group) ?? new Array(12).fill(0);
+      if (!group || !year || !(month >= 1 && month <= 12)) return;
+      const byYear = map.get(group) ?? new Map();
+      const list = byYear.get(year) ?? new Array(12).fill(0);
       list[month - 1] += Number(row.usd) || 0;
-      map.set(group, list);
+      byYear.set(year, list);
+      map.set(group, byYear);
     });
     return map;
   }, [data]);
@@ -1166,6 +1215,7 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
                     key={year}
                     type="button"
                     className="db-year-btn"
+                    style={{ color: yearInk(index) }}
                     data-aged={index > 0 ? 'true' : undefined}
                     data-picked={soleYear(year) ? 'true' : undefined}
                     title={t('db.chart.pickYear')}

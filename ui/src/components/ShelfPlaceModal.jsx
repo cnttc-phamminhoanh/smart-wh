@@ -13,12 +13,22 @@ const LANE_SPLIT = 16;
 
 const shortLoc = (loc) => String(loc ?? '').replace(/^GIF3-/, '');
 const shelfKeyOf = (row) => `${row.po_no}|${row.po_id}|${row.mat_no}`;
-/* Bốn thông tin nhập tay cho mỗi PO khi lên kệ. Bỏ trống thì nơi khác hiện "-". */
-const DETAIL_FIELDS = [
-  { field: 'rolls', labelKey: 'wh.rollQty', mode: 'decimal' },
-  { field: 'boxes', labelKey: 'wh.boxQty', mode: 'decimal' },
-  { field: 'color', labelKey: 'wh.color', mode: 'text' },
-  { field: 'note', labelKey: 'wh.note', mode: 'text' },
+/* Chọn đơn vị trước, rồi mới nhập số lượng: cuộn hay thùng. */
+const UNITS = ['roll', 'box'];
+/* Bảng màu hay dùng — chỉ lưu mã màu, hiển thị đổi theo ngôn ngữ đang xem. */
+const COLORS = [
+  { key: 'white', hex: '#ffffff' },
+  { key: 'cream', hex: '#f2e7d0' },
+  { key: 'gray', hex: '#b9bec6' },
+  { key: 'black', hex: '#33343a' },
+  { key: 'red', hex: '#d9534f' },
+  { key: 'pink', hex: '#ec7fa9' },
+  { key: 'orange', hex: '#ef8f3c' },
+  { key: 'yellow', hex: '#e5c02f' },
+  { key: 'green', hex: '#48a96a' },
+  { key: 'blue', hex: '#4a86d8' },
+  { key: 'purple', hex: '#9a6ce0' },
+  { key: 'brown', hex: '#8a5a3b' },
 ];
 
 /**
@@ -144,6 +154,28 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
   const [extraSlots, setExtraSlots] = useState({});
   /** PO thứ mấy → số cuộn / số thùng / màu sắc / ghi chú người dùng nhập. */
   const [details, setDetails] = useState({});
+
+  /** Ghi một phần thông tin chi tiết của PO (đơn vị / số lượng / màu / ghi chú). */
+  const setDetail = (index, patch) => {
+    setDetails((current) => ({
+      ...current,
+      [index]: {
+        unit: 'roll', qty: '', color: '', note: '',
+        ...(current[index] ?? {}),
+        ...patch,
+      },
+    }));
+  };
+
+  /** Ô "Số lượng": mặc định 0, người dùng tự sửa nếu cần. Chỉ nhận số nguyên. */
+  const qtyOf = (index) => details[index]?.qty ?? '0';
+
+  /** Nút − / + đổi số lượng theo 1 đơn vị, không cho xuống dưới 0. */
+  const stepQty = (index, delta) => {
+    const raw = Number(qtyOf(index) || 0);
+    const next = Math.max(0, Math.round((Number.isFinite(raw) ? raw : 0) + delta));
+    setDetail(index, { qty: String(next) });
+  };
   /** Dãy kệ người dùng khai báo trong mục tài khoản — gợi ý sẽ ưu tiên các dãy này. */
   const [myRacks, setMyRacks] = useState([]);
   const [openRacks, setOpenRacks] = useState(() => new Set());
@@ -196,6 +228,14 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
   }, [onClose]);
 
   const slots = useMemo(() => data?.slots ?? {}, [data]);
+  const fillMap = useMemo(() => data?.fill ?? {}, [data]);
+  /** % đầy đã đo của ô; 0 = chưa đo. */
+  const pctOf = (loc) => Number(fillMap[loc] ?? 0) || 0;
+  /**
+   * Ô đã có hàng vẫn xếp thêm được, miễn là còn chỗ (mức đầy < 100%).
+   * Chỉ ô kín 100% mới bị khoá.
+   */
+  const isFull = (loc) => (slots[loc]?.length ?? 0) > 0 && pctOf(loc) >= 100;
   /* Bản SQL chưa chạy script 14 thì chưa lưu được ngày lên kệ — khoá ô chọn ngày lại. */
   const dateReady = data?.dateReady !== false;
   const map = data?.layout?.map ?? null;
@@ -419,8 +459,8 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
 
   const toggleSlot = (loc) => {
     if (busy) return;
-    if ((slots[loc] ?? []).length) {
-      setError(t('wh.slotTaken'));
+    if (isFull(loc)) {
+      setError(t('wh.slotFull', { loc: shortLoc(loc) }));
       return;
     }
     setError('');
@@ -513,6 +553,11 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
     .map((loc, slotIndex) => ({ loc, no: slotIndex + 1, count: (perSlot.get(loc) ?? []).length }))
     .filter((item) => item.count > 1);
 
+  /** Ô đã chọn mà trong đó đã có hàng sẵn — nhắc để biết là đang xếp thêm, không phải ô trống. */
+  const stockLines = picked
+    .map((loc, slotIndex) => ({ loc, no: slotIndex + 1, n: (slots[loc] ?? []).length, pct: pctOf(loc) }))
+    .filter((item) => item.n > 0);
+
   /** PO nào đang nằm sẵn ở (những) ô nào — để dọn ô cũ khi chuyển sang ô mới. */
   const oldLocsOf = useMemo(() => {
     const index = new Map();
@@ -533,6 +578,10 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
     try {
       const groups = new Map();
       items.forEach((row, index) => {
+        const detail = details[index] ?? {};
+        /* Số 0 là giá trị mặc định, coi như chưa nhập → lưu trống cho sạch dữ liệu. */
+        const rawQty = qtyOf(index);
+        const qty = rawQty === '0' ? '' : rawQty;
         locLists[index].forEach((loc) => {
           if (!groups.has(loc)) groups.set(loc, []);
           groups.get(loc).push({
@@ -543,10 +592,11 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
             mat_name: row.mat_name,
             qty: row.po_qty,
             unit: row.unit,
-            rolls: details[index]?.rolls ?? '',
-            boxes: details[index]?.boxes ?? '',
-            color: details[index]?.color ?? '',
-            note: details[index]?.note ?? '',
+            /* Chỉ một trong hai cột được ghi, tuỳ người dùng chọn cuộn hay thùng. */
+            rolls: detail.unit === 'box' ? '' : qty,
+            boxes: detail.unit === 'box' ? qty : '',
+            color: detail.color ?? '',
+            note: detail.note ?? '',
           });
         });
       });
@@ -604,20 +654,23 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
                     const bag = slots[cell.loc] ?? [];
                     const index = picked.indexOf(cell.loc);
                     const holders = perSlot.get(cell.loc) ?? [];
+                    const pct = pctOf(cell.loc);
+                    const full = isFull(cell.loc);
                     return (
                       <button
                         key={cell.loc}
                         type="button"
                         className="wp-slot"
                         data-used={bag.length > 0}
+                        data-full={full}
                         data-pick={index >= 0}
                         data-spare={index >= 0 && !holders.length}
                         data-share={holders.length > 1}
                         data-pos={holders.length}
                         title={index >= 0
-                          ? `${cell.loc} · ${t('wh.slotWord')} #${index + 1}${holders.length ? ` · ${holders.length} PO: ${items.filter((_, i) => holders.includes(i + 1)).map((row) => row.po_no).join(', ')}` : ''}`
+                          ? `${cell.loc} · ${t('wh.slotWord')} #${index + 1}${holders.length ? ` · ${holders.length} PO: ${items.filter((_, i) => holders.includes(i + 1)).map((row) => row.po_no).join(', ')}` : ''}${pct > 0 ? ` · ${pct}%` : ''}`
                           : (bag.length
-                            ? `${cell.loc} · ${bag.map((entry) => entry.po_no).join(', ')}`
+                            ? `${cell.loc} · ${bag.map((entry) => entry.po_no).join(', ')}${pct > 0 ? ` · ${full ? t('wh.slotPctFull') : t('wh.slotPct', { pct })}` : ''}`
                             : `${cell.loc} · ${t('wh.free')}`)}
                         onClick={() => toggleSlot(cell.loc)}
                       >
@@ -635,6 +688,7 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
                           </>
                         ) : cell.slot}
                         {index < 0 && bag.length > 0 && <i>{bag.length}</i>}
+                        {bag.length > 0 && pct > 0 && <span className="wp-cap">{pct}%</span>}
                       </button>
                     );
                   })}
@@ -793,7 +847,7 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
                 const oldList = oldLocsOf.get(shelfKeyOf(row)) ?? [];
                 const oldLoc = oldList[0];
                 const moved = oldList.some((loc) => !locs.includes(loc));
-                const added = locs.slice(1);
+                const added = locs.slice(1).sort((a, b) => picked.indexOf(a) - picked.indexOf(b));
                 const freeChoices = picked
                   .map((item, slotIndex) => ({
                     value: slotIndex, no: slotIndex + 1, loc: shortLoc(item), raw: item,
@@ -879,28 +933,71 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
                         />
                       </div>
                     )}
-                    {picked.length > 0 && (
-                      <div className="pk-po-detail">
-                        {DETAIL_FIELDS.map(({ field, labelKey, mode }) => (
-                          <label className="pk-detail-field" key={field}>
-                            <span>{t(labelKey)}</span>
+                    {picked.length > 0 && (() => {
+                      const detail = details[index] ?? {};
+                      const unit = detail.unit ?? 'roll';
+                      return (
+                        <div className="pk-po-detail">
+                          <div className="pk-detail-row">
+                            <div className="pk-unit" role="group" aria-label={t('wh.unit')}>
+                              {UNITS.map((item) => (
+                                <button
+                                  type="button"
+                                  key={item}
+                                  data-on={unit === item}
+                                  aria-pressed={unit === item}
+                                  onClick={() => setDetail(index, { unit: item })}
+                                >
+                                  {t(item === 'roll' ? 'wh.unitRoll' : 'wh.unitBox')}
+                                </button>
+                              ))}
+                            </div>
+                            <div className="pk-amount">
+                              <button type="button" onClick={() => stepQty(index, -1)} aria-label="-">
+                                <Minus size={11} />
+                              </button>
+                              <input
+                                value={qtyOf(index)}
+                                inputMode="numeric"
+                                placeholder={t('wh.detailDash')}
+                                aria-label={t('wh.qty')}
+                                onChange={(event) => setDetail(index, { qty: String(event.target.value).replace(/[^0-9].*$/s, '') })}
+                              />
+                              <button type="button" onClick={() => stepQty(index, 1)} aria-label="+">
+                                <Plus size={11} />
+                              </button>
+                            </div>
+                          </div>
+                          <div className="pk-colors">
+                            <span className="pk-detail-label">{t('wh.color')}</span>
+                            <div className="pk-color-list" role="group" aria-label={t('wh.color')}>
+                              {COLORS.map((item) => (
+                                <button
+                                  type="button"
+                                  key={item.key}
+                                  className="pk-color"
+                                  data-on={detail.color === item.key}
+                                  style={{ '--c': item.hex }}
+                                  title={t(`wh.colorName.${item.key}`)}
+                                  aria-label={t(`wh.colorName.${item.key}`)}
+                                  aria-pressed={detail.color === item.key}
+                                  onClick={() => setDetail(index, { color: detail.color === item.key ? '' : item.key })}
+                                />
+                              ))}
+                            </div>
+                          </div>
+                          <label className="pk-note">
+                            <span className="pk-detail-label">{t('wh.note')}</span>
                             <input
-                              value={details[index]?.[field] ?? ''}
-                              inputMode={mode}
+                              value={detail.note ?? ''}
                               placeholder={t('wh.detailDash')}
-                              aria-label={t(labelKey)}
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setDetails((current) => ({
-                                  ...current,
-                                  [index]: { ...(current[index] ?? {}), [field]: value },
-                                }));
-                              }}
+                              aria-label={t('wh.note')}
+                              onChange={(event) => setDetail(index, { note: event.target.value })}
                             />
                           </label>
-                        ))}
-                      </div>
-                    )}
+                        </div>
+                      );
+                    })()}
                     {moved && oldLoc && (
                       <span className="pk-po-old">{t('wh.willMove', { loc: shortLoc(oldLoc) })}</span>
                     )}
@@ -921,16 +1018,31 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
                 ))}
               </div>
             )}
+            {stockLines.length > 0 && (
+              <div className="pk-map-share" data-kind="stock">
+                {stockLines.map((item) => (
+                  <span className="pk-map-share-item" key={item.loc}>
+                    <b>{item.no}</b>
+                    {shortLoc(item.loc)} · {t('wh.slotHasStock', { n: item.n })}
+                    {item.pct > 0 ? ` · ${t('wh.slotPct', { pct: item.pct })}` : ''}
+                  </span>
+                ))}
+              </div>
+            )}
             {!map && <div className="wh-empty">{t('wh.loading')}</div>}
             {map && (
-              <div className="wp-lanes">
-                <div className="wp-lane">
-                  <div className="wp-lane-list">{renderLane(left, 'left')}</div>
-                </div>
-                <div className="wp-aisle" aria-hidden="true"><span /></div>
-                <div className="wp-lane" data-side="right">
-                  <div className="wp-lane-list">{renderLane(right, 'right')}</div>
-                </div>
+              <div className="wp-lanes" data-single={!(left.length && right.length)}>
+                {left.length > 0 && (
+                  <div className="wp-lane">
+                    <div className="wp-lane-list">{renderLane(left, 'left')}</div>
+                  </div>
+                )}
+                {left.length > 0 && right.length > 0 && <div className="wp-aisle" aria-hidden="true"><span /></div>}
+                {right.length > 0 && (
+                  <div className="wp-lane" data-side="right">
+                    <div className="wp-lane-list">{renderLane(right, 'right')}</div>
+                  </div>
+                )}
               </div>
             )}
           </div>

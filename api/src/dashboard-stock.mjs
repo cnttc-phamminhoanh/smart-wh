@@ -40,33 +40,41 @@ const normalize = (row) => ({
   matType: String(row.mat_type ?? ''),
   matNo: String(row.mat_no ?? ''),
   matName: String(row.mat_name ?? ''),
-  /* po_wh_date là ngày chuyển kho 122→101 (nếu có), không phải ngày nhập kho gốc. */
+  /* po_wh_date = ngày nhập kho chính thức sớm nhất (phiếu nhận mua), rỗng nếu chưa tìm được. */
   poWhDate: toDay(row.po_wh_date),
-  days: Math.trunc(toNumber(row.stock_days)),
-  /* Cờ "nằm kho hơn 30 ngày" do SQL tính sẵn (có giờ phút), khớp đúng số của thẻ KPI. */
+  /* Kho đang giữ hàng: 101 (kho chính) hay 122 (đã nhận, chưa chuyển sang 101). */
+  wh: String(row.st_no ?? ''),
+  /* Lô không có phiếu nhận thì không có số ngày tồn — để trống thay vì hiện 0. */
+  days: row.stock_days === null || row.stock_days === undefined
+    ? null
+    : Math.trunc(toNumber(row.stock_days)),
+  /* Cờ "nằm kho hơn 30 ngày" do SQL tính sẵn (chỉ có ở bảng KPI detail). */
   aged: Number(row.is_aged) === 1,
   qty: toNumber(row.stock_qty),
   usd: toNumber(row.stock_usd),
-  group: String(row.mat_group ?? '').toUpperCase(),
+  group: String(row.mat_group ?? String(row.mat_no ?? '').slice(0, 2)).toUpperCase(),
   year: Number(row.wh_year) || 0,
 });
 
-/* Dòng nằm lâu nhất lên trước, đúng thứ tự câu SQL gốc: Stock Days giảm dần → mã hàng → số lô. */
+/* Dòng nằm lâu nhất lên trước, đúng thứ tự câu SQL gốc: Stock Days giảm dần → mã hàng → số lô.
+   Lô chưa rõ ngày (days = null) xuống cuối. */
 const byOldest = (a, b) => {
-  if (a.days !== b.days) return b.days - a.days;
+  const left = a.days ?? -1;
+  const right = b.days ?? -1;
+  if (left !== right) return right - left;
   if (a.matNo !== b.matNo) return a.matNo < b.matNo ? -1 : 1;
   return a.matLot < b.matLot ? -1 : a.matLot > b.matLot ? 1 : 0;
 };
 
 /**
- * Biểu đồ: mỗi nhóm mã (M1–M6) × mỗi năm một con số USD.
- * Cùng cách tính với "group by left(goods_no,2), year(stock_in_date), sum(end_usd)"
- * nhưng cộng ngay trên danh sách dòng đã nạp, khỏi chạy thêm câu SQL thứ hai.
+ * Biểu đồ: mỗi nhóm mã (M1–M6) × mỗi năm một con số USD — đúng câu "tồn theo năm" của khách:
+ * mốc là năm nhập kho chính thức, chỉ giữ 4 năm gần nhất (năm nay và 3 năm trước).
  */
 const chartFromRows = (rows) => {
+  const minYear = new Date().getFullYear() - 3;
   const byKey = new Map();
   rows.forEach((row) => {
-    if (!row.group || !row.year) return;
+    if (!row.group || !row.year || row.year < minYear) return;
     const key = `${row.group}|${row.year}`;
     byKey.set(key, (byKey.get(key) ?? 0) + row.usd);
   });
@@ -79,13 +87,16 @@ const chartFromRows = (rows) => {
 };
 
 /**
- * Tổng quan tồn kho theo tháng cho từng nhóm mã (rê chuột lên vòng tròn M1–M6).
- * Đúng câu SQL gốc: chỉ lấy các lô có wh_date trong NĂM NAY, cộng theo tháng.
+ * Tồn kho theo tháng của từng nhóm mã, TÁCH RIÊNG TỪNG NĂM (rê chuột lên vòng tròn M1–M6).
+ *
+ * Trước đây chỉ trả 12 tháng của năm nay nên khung nổi không biết mình đang nói tới năm nào.
+ * Nay trả đủ mọi năm đang có hàng (2023–2026), mỗi dòng kèm `year`, để giao diện hiện
+ * đúng 12 tháng của lát năm đang trỏ và ghi rõ năm đó.
  */
-const monthsFromRows = (rows, thisYear = new Date().getFullYear()) => {
+const monthsFromRows = (rows) => {
   const byKey = new Map();
   rows.forEach((row) => {
-    if (!row.group || row.year !== thisYear) return;
+    if (!row.group || !row.year) return;
     const month = Number(String(row.poWhDate ?? '').slice(5, 7));
     if (!month || month < 1 || month > 12) return;
     const key = `${row.group}|${row.year}|${month}`;
@@ -105,16 +116,19 @@ const monthsFromRows = (rows, thisYear = new Date().getFullYear()) => {
 const totalsFromRows = (rows) => {
   let qtySum = 0;
   let daySum = 0;
+  let dayCount = 0;
   let dayMax = 0;
   rows.forEach((row) => {
     qtySum += row.qty;
+    if (row.days === null) return;
     daySum += row.days;
+    dayCount += 1;
     if (row.days > dayMax) dayMax = row.days;
   });
   return {
     lots: rows.length,
     qty: qtySum,
-    daysAvg: rows.length ? Math.round((daySum / rows.length) * 10) / 10 : 0,
+    daysAvg: dayCount ? Math.round((daySum / dayCount) * 10) / 10 : 0,
     daysMax: dayMax,
   };
 };

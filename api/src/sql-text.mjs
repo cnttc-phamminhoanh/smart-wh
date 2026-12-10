@@ -113,75 +113,102 @@ where p.close_sw = 0 and p1.close_sw = 0
 `.trim();
 
 /**
- * Chi tiết tồn kho + biểu đồ tồn theo năm + tổng quan tồn theo tháng — một câu duy nhất,
- * chạy trên máy chủ BI (nơi có bảng bi_stock và linked server [rds] trỏ về ERP).
+ * Câu SQL gốc cho mọi bảng tồn kho (dashboard + bảng chi tiết của thẻ KPI).
  *
- * Ngày nhập kho dùng để chia năm/tháng là `wh_date`, không phải stock_in_date:
- * - Nếu lô đã từng chuyển kho 122 → 101 thì lấy ngày phiếu chuyển kho gần nhất
- *   (scm_db1/scm_db2, st_no = 122, st_no1 = 101, phiếu đã xác nhận).
- * - Chưa chuyển kho lần nào thì lấy stock_in_date.
- * Nhờ vậy một lô nhập kho 101 từ lâu nhưng mới chuyển từ 122 sang sẽ rơi đúng tháng/năm
- * chuyển kho, giống hệt câu SQL gốc của khách.
+ * - Lấy cả kho 101 và 122 (hàng đã nhận nhưng chưa chuyển sang 101 vẫn tính là tồn).
+ * - Mốc ngày `wh_date` = ngày nhập kho chính thức SỚM NHẤT trên phiếu nhận mua
+ *   (pur_in1 + pur_in2, phiếu đã xác nhận) qua linked server [rds]; lô chưa có phiếu
+ *   nhận thì lấy stock_in_date như câu SQL của khách.
+ * - Mã hàng hỏi [rds] theo lô 300 mã một lần (OPENQUERY không nhận chuỗi quá dài).
  *
- * Cột thêm so với câu gốc: end_usd (cộng tiền cho biểu đồ), mat_group + wh_year
- * (2 ký tự đầu mã hàng và năm của wh_date). Không ORDER BY — Node sắp xếp sau khi nạp.
+ * Tham số:
+ * - matGroupsOnly: chỉ lấy NPL M1–M6 (dashboard) hay mọi nhóm hàng (thẻ KPI).
+ * - yearOffset   : giữ hàng nhập từ ngày 1/1 của (năm nay − yearOffset) trở đi.
  */
-const stockLotsSql = (matGroupsOnly) => `
+const stockLotsSql = ({ matGroupsOnly = true, yearOffset = 5 } = {}) => `
 SET NOCOUNT ON;
-WITH tf AS (
-  SELECT d.goods_no, d.made_lot, MAX(h.sheet_date) AS tf_date
-  FROM [rds].[erp_t8_gi].dbo.scm_db1 h WITH (NOLOCK)
-  JOIN [rds].[erp_t8_gi].dbo.scm_db2 d WITH (NOLOCK) ON d.sheet_no = h.sheet_no
-  WHERE d.st_no = '122' AND d.st_no1 = '101' AND h.sheet_sta = '1'
-  GROUP BY d.goods_no, d.made_lot
-), src AS (
-  SELECT st.cust_style, st.made_lot, st.goods_type_desc, st.goods_no, st.goods_name,
-         COALESCE(tf.tf_date, st.stock_in_date) AS wh_date, st.end_qty, st.end_usd
-  FROM bi_stock st WITH (NOLOCK)
-  LEFT JOIN tf ON tf.goods_no = st.goods_no AND tf.made_lot = st.made_lot
-  WHERE st.st_no = '101' AND st.end_qty > 0${matGroupsOnly ? `
-    AND LEFT(st.goods_no, 2) IN ('M1', 'M2', 'M3', 'M4', 'M5', 'M6')` : ''}
-)
-SELECT
-  made_lot           AS mat_lot,
-  goods_type_desc    AS mat_type,
-  goods_no           AS mat_no,
-  goods_name         AS mat_name,
-  cust_style         AS style,
-  wh_date            AS po_wh_date,
-  DATEDIFF(DAY, wh_date, GETDATE()) AS stock_days,
-  CASE WHEN wh_date < DATEADD(DAY, -30, GETDATE()) THEN 1 ELSE 0 END AS is_aged,
-  end_qty            AS stock_qty,
-  end_usd            AS stock_usd,
-  LEFT(goods_no, 2)  AS mat_group,
-  YEAR(wh_date)      AS wh_year
-FROM src
-WHERE wh_date >= DATEFROMPARTS(YEAR(GETDATE()) - 3, 1, 1)
+DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin;
+
+SELECT st.st_no, st.cust_style, st.made_lot, st.goods_type_desc, st.goods_no, st.goods_name,
+       st.end_qty, st.end_usd, st.stock_in_date
+INTO #stock
+FROM bi_stock st WITH (NOLOCK)
+WHERE st.st_no IN ('101','122') AND st.end_qty > 0${matGroupsOnly ? `
+  AND st.goods_no LIKE 'M[1-6]%'` : ''};
+
+SELECT goods_no, (ROW_NUMBER() OVER (ORDER BY goods_no) - 1) / 300 AS grp
+INTO #goods
+FROM (SELECT DISTINCT goods_no FROM #stock) d;
+
+DECLARE @g int = 0, @gmax int;
+SELECT @gmax = ISNULL(MAX(grp), -1) FROM #goods;
+CREATE TABLE #pin (goods_no nvarchar(50) NOT NULL, made_lot nvarchar(100) NULL, pin_date datetime NOT NULL);
+
+DECLARE @list nvarchar(max), @sql nvarchar(max);
+WHILE @g <= @gmax
+BEGIN
+  SELECT @list = STRING_AGG(CAST('''''' + goods_no + '''''' AS nvarchar(max)), ',')
+  FROM #goods WHERE grp = @g;
+  SET @sql = N'
+  INSERT INTO #pin (goods_no, made_lot, pin_date)
+  SELECT goods_no, made_lot, pin_date
+  FROM OPENQUERY([rds], ''
+      SELECT b.goods_no, b.made_lot, MIN(a.sheet_date) AS pin_date
+      FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+      JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
+      WHERE a.sheet_sta = ''''1'''' AND b.sheet_sta = ''''1''''
+        AND (b.sheet_qty <> 0 OR b.sheet_qty1 <> 0)
+        AND b.goods_no IN (' + @list + N')
+      GROUP BY b.goods_no, b.made_lot'')';
+  EXEC sys.sp_executesql @sql;
+  SET @g += 1;
+END
+CREATE CLUSTERED INDEX ix_pin ON #pin (goods_no, made_lot);
+
+SELECT s.cust_style          AS style,
+       s.made_lot            AS mat_lot,
+       s.goods_type_desc     AS mat_type,
+       s.goods_no            AS mat_no,
+       s.goods_name          AS mat_name,
+       s.st_no               AS st_no,
+       x.wh_date             AS po_wh_date,
+       DATEDIFF(DAY, x.wh_date, GETDATE()) AS stock_days,
+       CASE WHEN x.wh_date < DATEADD(DAY, -30, GETDATE()) THEN 1 ELSE 0 END AS is_aged,
+       s.end_qty             AS stock_qty,
+       s.end_usd             AS stock_usd,
+       LEFT(s.goods_no, 2)   AS mat_group,
+       YEAR(x.wh_date)       AS wh_year
+FROM #stock s
+LEFT JOIN #pin p ON p.goods_no = s.goods_no AND p.made_lot = s.made_lot
+CROSS APPLY (SELECT COALESCE(p.pin_date, s.stock_in_date) AS wh_date) x
+WHERE x.wh_date >= DATEFROMPARTS(YEAR(GETDATE()) - ${yearOffset}, 1, 1);
+
+DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin;
 `.trim();
 
 /**
- * Như STOCK_DETAIL_SQL nhưng KHÔNG lọc M1–M6 — dùng cho bảng chi tiết của 2 thẻ
- * "tổng giá trị tồn kho" và "tồn kho hơn 1 tháng", để tổng bảng bằng đúng số trên thẻ
- * (câu SQL tổng hợp của khách cũng không lọc nhóm hàng).
+ * Bảng chi tiết của 2 thẻ KPI "tổng giá trị tồn kho" và "tồn kho hơn 1 tháng":
+ * cùng cách tính với KPI_SUMMARY_SQL (101 + 122, mọi nhóm hàng, mốc ngày nhập chính thức,
+ * 4 năm gần nhất) nên cộng cột tiền của bảng ra đúng số trên thẻ.
  */
-export const STOCK_ALL_LOTS_SQL = stockLotsSql(false);
+export const STOCK_ALL_LOTS_SQL = stockLotsSql({ matGroupsOnly: false, yearOffset: 3 });
 
-/** Bản có lọc M1–M6 — dùng cho bảng chi tiết tồn kho trên dashboard. */
-export const STOCK_DETAIL_SQL = stockLotsSql(true);
+/** Bảng chi tiết tồn kho trên dashboard — bản mới của khách (101 + 122, NPL M1–M6, 5 năm). */
+export const STOCK_DETAIL_SQL = stockLotsSql();
 
 /**
  * Sáu con số thẻ KPI — đúng câu SQL tổng hợp của khách, chạy một lần trên máy chủ BI.
  *
  * 1. empty_slots        : 1.750 ô kệ − số ô kệ đang có hàng (wh_placements, qty > 0)
- * 2. stock_usd          : tổng giá trị tồn 101 (mọi nhóm hàng, 4 năm gần nhất)
+ * 2. stock_usd          : tổng giá trị tồn 101 + 122 (mọi nhóm hàng, mốc ngày nhập chính thức, 4 năm)
  * 3. early_usd          : giá trị lô về sớm ≥ 7 ngày trong 6 tháng gần nhất (quy USD)
- * 4. stock_usd_over_1m  : phần tồn đã nằm kho > 30 ngày
+ * 4. stock_usd_over_1m  : phần tồn đã nằm kho > 30 ngày (cùng cách tính với stock_usd)
  * 5. fail_lot_count     : số lô IQC FAIL (kho 154 hiện tại + snapshot tháng trước)
  * 6. due_week_lot_count : số lô dự kiến về trong 7 ngày tới, chưa có phiếu nhận
  */
 export const KPI_SUMMARY_SQL = `
 SET NOCOUNT ON;
-DROP TABLE IF EXISTS #tf;
+DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin;
 
 DECLARE @total_slots    int = 1750;
 DECLARE @occupied_slots int;
@@ -192,23 +219,48 @@ FROM [rds].[erp_t8_gi].swh.wh_placements WITH (NOLOCK)
 WHERE qty > 0;
 SET @empty_slots = @total_slots - ISNULL(@occupied_slots, 0);
 
-SELECT CAST(d.goods_no AS varchar(50))  AS goods_no,
-       CAST(d.made_lot AS varchar(100)) AS made_lot,
-       MAX(h.sheet_date)                AS tf_date
-INTO #tf
-FROM [rds].[erp_t8_gi].dbo.scm_db1 h WITH (NOLOCK)
-JOIN [rds].[erp_t8_gi].dbo.scm_db2 d WITH (NOLOCK) ON d.sheet_no = h.sheet_no
-WHERE d.st_no = '122' AND d.st_no1 = '101' AND h.sheet_sta = '1' AND d.goods_no LIKE 'M[1-6]%'
-GROUP BY d.goods_no, d.made_lot;
+SELECT st.goods_no, st.made_lot, st.end_usd, st.stock_in_date
+INTO #stock
+FROM bi_stock st WITH (NOLOCK)
+WHERE st.st_no IN ('101','122') AND st.end_qty > 0;
+
+SELECT goods_no, (ROW_NUMBER() OVER (ORDER BY goods_no) - 1) / 300 AS grp
+INTO #goods
+FROM (SELECT DISTINCT goods_no FROM #stock) d;
+
+DECLARE @g int = 0, @gmax int;
+SELECT @gmax = ISNULL(MAX(grp), -1) FROM #goods;
+
+CREATE TABLE #pin (goods_no nvarchar(50) NOT NULL, made_lot nvarchar(100) NULL, pin_date datetime NOT NULL);
+
+DECLARE @list nvarchar(max), @sql nvarchar(max);
+WHILE @g <= @gmax
+BEGIN
+  SELECT @list = STRING_AGG(CAST('''''' + goods_no + '''''' AS nvarchar(max)), ',')
+  FROM #goods WHERE grp = @g;
+  SET @sql = N'
+  INSERT INTO #pin (goods_no, made_lot, pin_date)
+  SELECT goods_no, made_lot, pin_date
+  FROM OPENQUERY([rds], ''
+      SELECT b.goods_no, b.made_lot, MIN(a.sheet_date) AS pin_date
+      FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+      JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
+      WHERE a.sheet_sta = ''''1'''' AND b.sheet_sta = ''''1''''
+        AND (b.sheet_qty <> 0 OR b.sheet_qty1 <> 0)
+        AND b.goods_no IN (' + @list + N')
+      GROUP BY b.goods_no, b.made_lot'')';
+  EXEC sys.sp_executesql @sql;
+  SET @g += 1;
+END
+CREATE CLUSTERED INDEX ix_pin ON #pin (goods_no, made_lot);
 
 DECLARE @stock_usd decimal(18,2), @stock_usd_over_1m decimal(18,2);
-SELECT @stock_usd         = SUM(st.end_usd),
-       @stock_usd_over_1m = SUM(CASE WHEN x.wh_date < DATEADD(DAY, -30, GETDATE()) THEN st.end_usd ELSE 0 END)
-FROM bi_stock st WITH (NOLOCK)
-LEFT JOIN #tf tf ON tf.goods_no = st.goods_no AND tf.made_lot = st.made_lot
-CROSS APPLY (SELECT COALESCE(tf.tf_date, st.stock_in_date) AS wh_date) x
-WHERE st.st_no = '101' AND st.end_qty > 0
-  AND x.wh_date >= DATEFROMPARTS(YEAR(GETDATE()) - 3, 1, 1);
+SELECT @stock_usd         = SUM(s.end_usd),
+       @stock_usd_over_1m = SUM(CASE WHEN x.wh_date < DATEADD(DAY, -30, GETDATE()) THEN s.end_usd ELSE 0 END)
+FROM #stock s
+LEFT JOIN #pin p ON p.goods_no = s.goods_no AND p.made_lot = s.made_lot
+CROSS APPLY (SELECT COALESCE(p.pin_date, s.stock_in_date) AS wh_date) x
+WHERE x.wh_date >= DATEFROMPARTS(YEAR(GETDATE()) - 3, 1, 1);
 
 DECLARE @early_usd decimal(18,2);
 SELECT @early_usd = early_usd FROM OPENQUERY([rds], '
