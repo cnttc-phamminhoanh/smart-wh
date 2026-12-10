@@ -587,6 +587,47 @@ export const placementsByKey = async () => {
   return map;
 };
 
+/**
+ * Các PO một tài khoản đã tự xếp lên kệ — đọc thẳng cột `placed_by` trong wh_placements.
+ *
+ * Danh sách "PO đã lên kệ" trước đây chỉ dựa vào file user-settings.json, nên hễ file đó
+ * không được ghi (đổi máy, deploy lại, hoặc lên kệ bằng tài khoản khác) là kệ hiện trống
+ * dù hàng vẫn nằm trên kệ trong bảng thật. Nay lấy bảng thật làm gốc.
+ */
+export const placementsOfUser = async (username) => {
+  const who = cleanText(username, 60);
+  const map = new Map();
+  if (!who) return map;
+
+  if (await tablesReady()) {
+    const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date)';
+    const detail = (await detailColsReady()) ? `, ${DETAIL_COLS}` : '';
+    const rows = await query(`
+      SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at,
+             ${onCol} AS placed_on, placed_by${detail}
+      FROM swh.wh_placements
+      WHERE warehouse = @w AND placed_by = @by
+      ORDER BY placed_at ASC`, { w: WAREHOUSE, by: who });
+    rows.forEach((row) => {
+      if (!row.entry_key || map.has(row.entry_key)) return;
+      const entry = rowToEntry(row);
+      map.set(row.entry_key, { key: row.entry_key, at: entry.on || entry.at || '', row: entry });
+    });
+    return map;
+  }
+
+  const { f3 } = readStore();
+  Object.entries(f3).forEach(([loc, list]) => {
+    if (!Array.isArray(list)) return;
+    list.forEach((entry) => {
+      if (!entry?.key || map.has(entry.key)) return;
+      if (cleanText(entry.by, 60) !== who) return;
+      map.set(entry.key, { key: entry.key, at: entry.on || entry.at || '', row: { ...entry, loc } });
+    });
+  });
+  return map;
+};
+
 export const locMapByKey = async () => {
   /* key -> { loc, on }: cho danh sach PO biet ca o ke lan ngay len ke thuc te,
      khong phai mo so do kho roi bam vao tung o moi xem duoc ngay. */

@@ -23,7 +23,7 @@ import {
 import * as accounts from './users.mjs';
 import { config, useBiDatabase, useDatabase } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
-import { getWarehouse, placeEntries, placementsByKey, removeEntries, setSlotFill } from './warehouse.mjs';
+import { getWarehouse, placeEntries, placementsByKey, placementsOfUser, removeEntries, setSlotFill } from './warehouse.mjs';
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
 import { warmReceipts } from './dashboard-receipts.mjs';
 import { warmStock } from './dashboard-stock.mjs';
@@ -147,9 +147,21 @@ apiRouter.post('/me/password', requireWrite, async (req, res, next) => {
   }
 });
 
+/**
+ * Kệ PO của một tài khoản: lấy hàng thật đang nằm trên kệ (wh_placements, cột placed_by)
+ * làm gốc, ghép thêm danh sách đã lưu trong file để không mất những lần lên kệ rất cũ.
+ */
+const shelfOfUser = async (username) => {
+  const map = new Map(getUserShelf(username).map((entry) => [entry.key, entry]));
+  (await placementsOfUser(username)).forEach((entry, key) => {
+    if (!map.has(key)) map.set(key, entry);
+  });
+  return [...map.values()].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')));
+};
+
 /** Kệ PO của tài khoản đang đăng nhập: khoá + thời điểm + vị trí kệ trong kho (nếu đã lên kệ). */
 apiRouter.get('/me/shelf', async (req, res) => {
-  const shelf = getUserShelf(req.user.username);
+  const shelf = await shelfOfUser(req.user.username);
   const locs = await placementsByKey();
   res.json({
     items: shelf.map(({ key, at }) => {
@@ -476,7 +488,7 @@ apiRouter.get('/po-list', async (req, res, next) => {
       sortBy: req.query.sortBy,
       sortDir: req.query.sortDir,
       shelf: onShelf,
-      userShelf: onShelf ? getUserShelf(req.user.username) : [],
+      userShelf: onShelf ? await shelfOfUser(req.user.username) : [],
       // Danh sách thường: bỏ các PO đã nằm trên kệ kho (vẫn xem được ở mục "Kệ PO").
       placedKeys: onShelf ? null : new Set((await placementsByKey()).keys()),
       // Nút "PO chưa về đủ": chỉ giữ dòng có số tạm nhập < số lượng đặt.
@@ -499,7 +511,7 @@ apiRouter.get('/po-export', async (req, res, next) => {
       ncc: req.query.ncc ?? '',
       lang: req.query.lang ?? 'vi',
       shelf: onShelf,
-      userShelf: onShelf ? getUserShelf(req.user.username) : [],
+      userShelf: onShelf ? await shelfOfUser(req.user.username) : [],
       shortage: req.query.short === '1',
     });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
