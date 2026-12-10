@@ -489,8 +489,9 @@ apiRouter.get('/po-list', async (req, res, next) => {
       sortDir: req.query.sortDir,
       shelf: onShelf,
       userShelf: onShelf ? await shelfOfUser(req.user.username) : [],
-      // Danh sách thường: bỏ các PO đã nằm trên kệ kho (vẫn xem được ở mục "Kệ PO").
-      placedKeys: onShelf ? null : new Set((await placementsByKey()).keys()),
+      // Danh sách thường: bỏ các PO đã lên kệ VÀ đã về đủ; PO còn nợ hàng vẫn hiện
+      // kèm nhãn ô kệ để biết hàng đã nằm trên kệ rồi.
+      placedKeys: onShelf ? null : await placementsByKey(),
       // Nút "PO chưa về đủ": chỉ giữ dòng có số tạm nhập < số lượng đặt.
       shortage: req.query.short === '1',
     });

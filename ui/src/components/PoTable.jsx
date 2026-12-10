@@ -353,7 +353,11 @@ export default function PoTable({
   // Chọn dòng để lên kệ: khoá là "po_no|po_id|mat_no".
   const picked = selected ?? new Set();
   const pickedCount = picked.size;
-  const pickedOnShelf = [...picked.keys()].filter((key) => shelfKeys?.has(key) || shelfLocs?.has(key)).length;
+  // Dòng đã nằm trên kệ: có trong kệ của mình, hoặc server báo đã có người xếp (row.shelf_loc).
+  const rowOnShelf = (key, row) => Boolean(shelfKeys?.has(key) || shelfLocs?.has(key) || row?.shelf_loc);
+  const pickedOnShelf = [...picked.entries()].filter(([key, row]) => rowOnShelf(key, row)).length;
+  // Toàn bộ dòng đang chọn đã nằm trên kệ: nút "Lên kệ" đổi nghĩa thành "đổi ô kệ".
+  const pickedAllOnShelf = pickedCount > 0 && pickedOnShelf === pickedCount;
   /* Chọn cả trang chỉ gom các dòng cùng một mã NPL: ưu tiên mã đang chọn, chưa chọn gì
      thì lấy mã của dòng đầu tiên — không bao giờ trộn nhiều mã trong một lần lên kệ. */
   const pickMat = lockedMat || rows[0]?.mat_no || '';
@@ -599,7 +603,7 @@ export default function PoTable({
                 >
                   {(() => {
                     const key = shelfKeyOf(row);
-                    const onShelf = Boolean(shelfKeys?.has(key) || shelfLocs?.has(key));
+                    const onShelf = rowOnShelf(key, row);
                     return (
                       !readOnly && (
                         <td className="col-check" onClick={(event) => event.stopPropagation()}>
@@ -622,7 +626,14 @@ export default function PoTable({
                       className={[tierClass(column.tier), alignClass(column.align)]
                         .filter(Boolean).join(' ')}
                     >
-                      {renderCell(column, row, t, shelfLocs?.get(shelfKeyOf(row)))}
+                      {renderCell(
+                        column,
+                        row,
+                        t,
+                        shelfLocs?.get(shelfKeyOf(row))
+                          // Dòng chưa có trong "kệ của tôi" nhưng hàng đã nằm trên kệ (do người khác xếp).
+                          ?? (row.shelf_loc ? { loc: row.shelf_loc, on: row.shelf_on || '' } : undefined),
+                      )}
                     </td>
                   ))}
                 </tr>
@@ -694,15 +705,19 @@ export default function PoTable({
       {pickedCount > 0 && (
         <div className="shelf-bar" role="region" aria-label={t('shelf.barTitle')}>
           <span className="shelf-bar-count">{t('shelf.selected', { n: formatNumber(pickedCount) })}</span>
-          <button
-            type="button"
-            className="shelf-btn is-primary"
-            onClick={onShelfAdd}
-            disabled={shelfBusy || !canAdd}
-          >
-            <Plus size={13} />
-            {t('shelf.add')}
-          </button>
+          {/* Trong tab "PO đã lên kệ" thì mọi dòng đều đã nằm trên kệ rồi, chỉ còn việc bỏ ra. */}
+          {!shelfMode && (
+            <button
+              type="button"
+              className="shelf-btn is-primary"
+              onClick={onShelfAdd}
+              disabled={shelfBusy || !canAdd}
+              title={pickedAllOnShelf ? t('shelf.moveHint') : undefined}
+            >
+              <Plus size={13} />
+              {pickedAllOnShelf ? t('shelf.move') : t('shelf.add')}
+            </button>
+          )}
           <button
             type="button"
             className="shelf-btn"

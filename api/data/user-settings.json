@@ -2,24 +2,8 @@
   "10260": {
     "shelf": [
       {
-        "key": "POGI260918002|5|M11201A00012",
-        "at": "2026-12-09T09:43:57.768Z",
-        "row": {
-          "key": "POGI260918002|5|M11201A00012",
-          "po_no": "POGI260918002",
-          "po_id": 5,
-          "mat_no": "M11201A00012",
-          "mat_name": "CVC 1x1RIB X5C SANDDRIFT-60C/37P/3ELA180G-63inch cuttable width K0375",
-          "qty": 42,
-          "rolls": "1",
-          "boxes": "",
-          "color": "pink",
-          "note": ""
-        }
-      },
-      {
         "key": "POGI261114026|1|M11101C00003",
-        "at": "2026-12-09T09:42:21.792Z",
+        "at": "2026-12-10T08:31:33.954Z",
         "row": {
           "key": "POGI261114026|1|M11101C00003",
           "po_no": "POGI261114026",
@@ -29,12 +13,12 @@
           "qty": 1174,
           "rolls": "",
           "boxes": "",
-          "color": "orange",
-          "note": ""
+          "color": "red",
+          "note": "test"
         }
       }
     ],
-    "updatedAt": "2026-12-09T09:43:57.769Z"
+    "updatedAt": "2026-12-10T09:24:43.771Z"
   },
   "11384": {
     "shelf": [

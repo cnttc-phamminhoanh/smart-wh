@@ -426,6 +426,16 @@ export const getPoList = async ({
   const sortColumn = SORTABLE.get(sortBy) ?? 'po_no';
   const sortDirection = String(sortDir).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
+  /**
+   * Gắn ô kệ đang chứa dòng PO. Dòng đã lên kệ mà còn nợ hàng vẫn nằm trong danh sách,
+   * nên phải hiện nhãn "Kệ B1-1-2" để nhìn là biết hàng đã lên kệ rồi.
+   */
+  const withPlace = (row) => {
+    const at = placedKeys && typeof placedKeys.get === 'function' ? placedKeys.get(keyOfRow(row)) : null;
+    if (!at || !at.length) return row;
+    return { ...row, shelf_loc: at[0].loc || '', shelf_on: at[0].on || '' };
+  };
+
   // Đang mở "Kệ PO": chỉ lấy các PO người dùng đã chọn, không phụ thuộc cửa sổ 30 ngày.
   if (shelf) {
     const shelfRows = await getShelfRows(userShelf);
@@ -501,7 +511,7 @@ export const getPoList = async ({
     });
 
     const offset = (currentPage - 1) * size;
-    const pageRows = ordered.slice(offset, offset + size);
+    const pageRows = ordered.slice(offset, offset + size).map(withPlace);
 
     const stats = buildStats(shown);
 
@@ -548,7 +558,7 @@ export const getPoList = async ({
   });
 
   const start = (currentPage - 1) * size;
-  const pageRows = sorted.slice(start, start + size);
+  const pageRows = sorted.slice(start, start + size).map(withPlace);
 
   return {
     mode: 'demo',

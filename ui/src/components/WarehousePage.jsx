@@ -10,9 +10,6 @@ import useAutoRefresh from '../lib/useAutoRefresh.js';
 import { formatDate, formatNumber } from '../lib/format.js';
 import { colorHex, colorLabel, materialsText, warehouseLabel } from '../lib/warehouse.js';
 
-/** Màu cho các vạch chia phần PO khi hàng chưa được gắn màu — xoay vòng cho dễ phân biệt. */
-const SHARE_COLORS = ['#9a6ce0', '#4a86d8', '#48a96a', '#e5c02f', '#ef8f3c', '#ec7fa9', '#8a5a3b', '#b9bec6'];
-
 /** Cột nhãn dãy nằm bên trái (<= cột này) là làn trái, bên phải là làn phải. */
 const LANE_SPLIT = 16;
 /** Khu G xếp mấy kệ một hàng trong làn — để cả sơ đồ vừa một màn hình, không sinh thanh cuộn. */
@@ -359,32 +356,6 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
     [openLoc, slots],
   );
   const openCell = openLoc ? cellByLoc.get(openLoc) : null;
-
-  /**
-   * Mỗi PO chiếm bao nhiêu phần của ô kệ.
-   *
-   * Cả ô chỉ có một con số "mức đầy" do người quản lý tự ước lượng; muốn biết phần của
-   * từng PO thì chia con số đó theo lượng hàng từng PO đang chiếm. Cùng một đơn vị thì
-   * chia theo số cuộn / số thùng / số lượng; đơn vị lẫn lộn hoặc chưa nhập gì thì chia đều
-   * — thà chia đều còn hơn bịa ra một tỉ lệ sai.
-   */
-  const openShare = useMemo(() => {
-    const shares = new Map();
-    if (!openItems.length) return shares;
-    const pick = (key) => {
-      const values = openItems.map((entry) => Number(entry[key]));
-      const usable = values.filter((value) => Number.isFinite(value) && value > 0);
-      return usable.length === openItems.length ? values : null;
-    };
-    const weights = pick('rolls') ?? pick('boxes') ?? pick('qty');
-    const total = weights ? weights.reduce((sum, value) => sum + value, 0) : 0;
-    openItems.forEach((entry, index) => {
-      shares.set(entry.key, weights && total > 0 ? weights[index] / total : 1 / openItems.length);
-    });
-    return shares;
-  }, [openItems]);
-
-  const slotPct = fillDraft ?? 0;
 
   const removeOne = async (loc, key) => {
     if (busy) return;
@@ -779,29 +750,6 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
               </div>
             </div>
           )}
-          {/* Phần của từng PO trong ô: cột chia theo tỉ lệ, chỉ tô trong phần ô đang đầy. */}
-          {openItems.length > 1 && (
-            <div className="wh-split">
-              <div className="wh-split-head">
-                <span>{t('wh.shareTitle')}</span>
-                <b>{slotPct > 0 ? `${slotPct}%` : t('wh.shareEmpty')}</b>
-              </div>
-              <div className="wh-split-track" aria-hidden="true">
-                <div className="wh-split-fill" style={{ width: `${slotPct}%` }}>
-                  {openItems.map((entry, index) => {
-                    const share = openShare.get(entry.key) ?? 0;
-                    const color = colorHex(entry.color) || SHARE_COLORS[index % SHARE_COLORS.length];
-                    return (
-                      <i key={entry.key} data-entry={entry.key}
-                         style={{ width: `${share * 100}%`, background: color }}
-                         className="wh-split-seg" />
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
           <div className="wh-drawer-list">
             {openItems.length === 0 && <div className="wh-empty">{t('wh.slotEmpty')}</div>}
             {openItems.map((entry) => (
@@ -810,14 +758,9 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
                 key={entry.key}
                 style={entry.color && colorHex(entry.color) ? { '--sw': colorHex(entry.color) } : undefined}
               >
-                {/* Dòng 1: số PO + phần chiếm của PO này + nút bỏ */}
+                {/* Dòng 1: số PO + nút bỏ khỏi ô */}
                 <div className="wh-item-head">
                   <span className="wh-item-po">{entry.po_no}</span>
-                  <span className="wh-item-share" title={t('wh.shareHint')}>
-                    {slotPct > 0
-                      ? t('wh.shareOfSlot', { pct: Math.round((openShare.get(entry.key) ?? 0) * slotPct) })
-                      : '–'}
-                  </span>
                   <button
                     type="button"
                     className="wh-item-remove"
