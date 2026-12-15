@@ -809,7 +809,7 @@ const StockPieList = memo(function StockPieList({
   );
 });
 
-export default function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
+function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
   const { t, lang } = useI18n();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1256,4 +1256,6 @@ export default function DashboardPage({ onOpenWarehouse, active = true, dataMode
   );
 }
 
-
+/* Dashboard cũng giữ trong DOM khi chuyển tab: bọc memo để thao tác bên danh sách PO
+   không vẽ lại toàn bộ biểu đồ. */
+export default memo(DashboardPage);

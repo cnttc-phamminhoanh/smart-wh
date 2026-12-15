@@ -1,21 +1,22 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ChevronDown, Expand, RefreshCw, Search, Shrink, Trash2, X,
+  ChevronDown, ClipboardCheck, Expand, RefreshCw, Search, Shrink, Trash2, X,
 } from 'lucide-react';
 
 import { api } from '../api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import useAutoRefresh from '../lib/useAutoRefresh.js';
 import { formatDate, formatNumber } from '../lib/format.js';
-import { colorHex, colorLabel, materialsText, warehouseLabel } from '../lib/warehouse.js';
+import RequestInboundModal from './RequestInboundModal.jsx';
+import {
+  colorHex, colorLabel, materialsText, WAREHOUSES, warehouseLabel, warehouseOfLoc,
+} from '../lib/warehouse.js';
 
 /** Cột nhãn dãy nằm bên trái (<= cột này) là làn trái, bên phải là làn phải. */
 const LANE_SPLIT = 16;
 /** Khu G xếp mấy kệ một hàng trong làn — để cả sơ đồ vừa một màn hình, không sinh thanh cuộn. */
 const G_ROW = 5;
-/** Khu G xếp mấy kệ một hàng — phải khớp với grid-template-columns của .wp-g-grid. */
-const G_COLS = 5;
 /** Mức đầy: xanh lá → vàng → cam → đỏ. */
 const fillLevel = (pct) => {
   if (pct >= 85) return 'full';
@@ -32,7 +33,7 @@ const squashText = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-
  * React không phải tạo lại hàng nghìn nút ô — đây là chỗ gây giật trước đây.
  */
 const RackBody = memo(function RackBody({
-  rack, own, rtl, slots, fill, matchedLocs, openLoc, onPick, lang,
+  rack, own, rtl, mirror, slots, fill, matchedLocs, openLoc, onPick, lang,
 }) {
   const { t } = useI18n();
   const layers = useMemo(
@@ -45,7 +46,8 @@ const RackBody = memo(function RackBody({
   return (
     <>
       {layers.map((layer) => (
-        <div className="wp-row" key={layer} data-rtl={rtl}>
+        /* mirror = soi gương cả hàng (nhãn tầng sang phải) theo LÀN, không theo hướng đánh số ô */
+        <div className="wp-row" key={layer} data-rtl={mirror}>
           <span className="wp-lv">{t('wh.layerShort', { n: layer })}</span>
           <div className="wp-slots" style={{ '--n': perLayer }}>
             {own.filter((cell) => cell.layer === layer).slice().sort((a, b) => (
@@ -88,6 +90,7 @@ const RackBody = memo(function RackBody({
   a.rack === b.rack
   && a.own === b.own
   && a.rtl === b.rtl
+  && a.mirror === b.mirror
   && a.slots === b.slots
   && a.fill === b.fill
   && a.matchedLocs === b.matchedLocs
@@ -102,8 +105,7 @@ const EMPTY_CELLS = [];
  * khu G (kệ sắt dự phòng) nằm dưới. Mỗi dãy là một thẻ, bấm để mở ra xem từng ô,
  * bấm lần nữa để thu gọn cho gọn trang. Không phóng to / thu nhỏ.
  */
-export default function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = null }) {
-  /* Hom nay (theo may nguoi dung) de biet o nao chi dang giu truoc cho hang chua ve. */
+function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = null, onChanged = null }) {  /* Hom nay (theo may nguoi dung) de biet o nao chi dang giu truoc cho hang chua ve. */
   const todayIso = (() => {
     const now = new Date();
     const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000);
@@ -113,6 +115,8 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  /** Kho đang xem: F3 (kho thường) hoặc F10 (kho mới). */
+  const [wh, setWh] = useState('F3');
   const [query, setQuery] = useState('');
   const [openLoc, setOpenLoc] = useState('');
   const [busy, setBusy] = useState(false);
@@ -122,8 +126,16 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
   const [zoneFilter, setZoneFilter] = useState('');
   /** Mức đầy đang sửa trong ngăn kéo (null = chưa mở ô nào). */
   const [fillDraft, setFillDraft] = useState(null);
+  /** Đang mở hộp gửi yêu cầu nhập kho chính thức cho các PO trong ô kệ. */
+  const [inboundItems, setInboundItems] = useState(null);
+  /** Thông báo ngắn sau khi gửi yêu cầu thành công. */
+  const [inboundOk, setInboundOk] = useState('');
   const fillTimer = useRef(null);
   const planRef = useRef(null);
+  /** Sơ đồ kho nào đã tải rồi — đổi tab F3/F10 qua lại thì hiện ngay, không phải chờ. */
+  const cacheRef = useRef(new Map());
+  /** Dãy kệ đã từng mở: chỉ dãy đó mới dựng các ô bên trong, đóng lại vẫn giữ để không dựng lại. */
+  const seenRef = useRef(new Set());
   /* Tự làm mới ngầm thì không bật lớp "đang tải" để sơ đồ không chớp */
   const silentRef = useRef(false);
   // Chỗ trống trên thanh tiêu đề (cạnh nút ngôn ngữ) để gắn nút "Tải lại".
@@ -134,19 +146,61 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
 
   useEffect(() => {
     const controller = new AbortController();
-    const silent = silentRef.current;
+    /** Đã có bản tải trước đó thì hiện luôn rồi cập nhật ngầm — đổi tab không phải đợi. */
+    const cached = cacheRef.current.get(wh);
+    if (cached) setData(cached);
+    const silent = silentRef.current || Boolean(cached);
     silentRef.current = false;
     if (!silent) setLoading(true);
-    api.warehouseF3(controller.signal)
-      .then((result) => setData(result))
+    api.warehouse(wh, controller.signal)
+      .then((result) => {
+        /* Bấm sang kho khác trong lúc chờ: kết quả cũ về muộn không được ghi đè kho mới. */
+        if (controller.signal.aborted) return;
+        cacheRef.current.set(wh, result);
+        setData(result);
+      })
       .catch((err) => {
         if (err.name !== 'AbortError') setError(err.message);
       })
       .finally(() => {
-        if (!silent) setLoading(false);
+        if (!silent && !controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [tick, reloadKey, dataMode]);
+  }, [tick, reloadKey, dataMode, wh]);
+
+  /** Lưới an toàn: nếu sơ đồ đang hiện không phải kho đang chọn thì tải lại kho đó. */
+  useEffect(() => {
+    if (data?.warehouse && wh && data.warehouse !== wh) setTick((value) => value + 1);
+  }, [data, wh]);
+
+  /** Tải sẵn kho còn lại để lần đầu bấm sang tab kia cũng không phải chờ. */
+  useEffect(() => {
+    if (!data?.layout?.map) return;
+    WAREHOUSES
+      .filter((code) => code !== wh && !cacheRef.current.has(code))
+      .forEach((code) => {
+        api.warehouse(code)
+          .then((result) => cacheRef.current.set(code, result))
+          .catch(() => {});
+      });
+  }, [data, wh]);
+
+  /** Đổi kho thì đóng hết ô đang mở, bỏ lọc khu và ô đang xem cho khỏi lẫn của kho cũ. */
+  useEffect(() => {
+    setOpenRacks(new Set());
+    setOpenLoc('');
+    setZoneFilter('');
+    setQuery('');
+    setError('');
+  }, [wh]);
+
+  /** Bấm đổi kho: có sẵn sơ đồ thì hiện ngay; chưa có thì xoá sơ đồ cũ, hiện "đang tải". */
+  const switchWh = (code) => {
+    if (code === wh) return;
+    const cached = cacheRef.current.get(code);
+    setData(cached ?? null);
+    setWh(code);
+  };
 
   /* Ai đó xếp/gỡ hàng ở máy khác thì sơ đồ tự cập nhật; chỉ chạy khi đang mở trang kho. */
   useAutoRefresh(() => {
@@ -170,7 +224,14 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
    */
   const handledFocus = useRef('');
   useEffect(() => {
-    if (!focus?.loc || !data) return;
+    if (!focus?.loc) return;
+    // Ô của kho nào thì mở đúng kho đó trước (GIF10-… → F10).
+    const targetWh = warehouseOfLoc(focus.loc);
+    if (targetWh && targetWh !== wh) {
+      setWh(targetWh);
+      return;
+    }
+    if (!data) return;
     const token = `${focus.loc}#${focus.n ?? 0}`;
     if (handledFocus.current === token) return;
     handledFocus.current = token;
@@ -180,7 +241,7 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
     requestAnimationFrame(() => {
       if (cell) document.getElementById(`wp-rack-${cell.rack}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
-  }, [focus, data]);
+  }, [focus, data, wh]);
 
   const slots = useMemo(() => data?.slots ?? {}, [data]);
   const fill = useMemo(() => data?.fill ?? {}, [data]);
@@ -213,25 +274,47 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
       .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
     const gRight = racks.filter((rack) => rack.zone === 'G' && lane(rack) === 'right')
       .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
-    const left = [
-      ...racks.filter((rack) => rack.zone !== 'G' && lane(rack) === 'left').sort((a, b) => a.label.r - b.label.r),
-      ...gLeft,
-    ];
-    const right = [
-      ...racks.filter((rack) => rack.zone !== 'G' && lane(rack) === 'right').sort((a, b) => a.label.r - b.label.r),
-      ...gRight,
-    ];
-    return { left, right, g: [] };
+    const plainLeft = racks.filter((rack) => rack.zone !== 'G' && lane(rack) === 'left')
+      .sort((a, b) => a.label.r - b.label.r);
+    const plainRight = racks.filter((rack) => rack.zone !== 'G' && lane(rack) === 'right')
+      .sort((a, b) => a.label.r - b.label.r);
+    /**
+     * Hai mặt của cùng một "giá đôi" quay ra hai lối đi nên phải đứng ngang hàng nhau.
+     * Làn nào thiếu mặt kệ ở một hàng (ví dụ C5/C6 không có kệ đối diện vì khu B chỉ
+     * có B1–B4) thì chèn một khoảng trống đúng bằng chiều cao một kệ, để các dãy
+     * phía dưới không bị đẩy lệch hàng so với bên kia.
+     */
+    const rowOf = (item) => (item.gap ? item.r : item.label.r);
+    const padLane = (own, other) => {
+      if (!own.length || !other.length) return own;
+      const have = new Set(own.map((rack) => rack.label.r));
+      const first = own[0].label.r;
+      const last = own[own.length - 1].label.r;
+      const holes = [...new Set(other
+        .map((rack) => rack.label.r)
+        .filter((r) => r > first && r < last && !have.has(r)))];
+      if (!holes.length) return own;
+      return [...own, ...holes.map((r) => ({ gap: true, r }))].sort((a, b) => rowOf(a) - rowOf(b));
+    };
+    const left = [...padLane(plainLeft, plainRight), ...gLeft];
+    const right = [...padLane(plainRight, plainLeft), ...gRight];
+    /**
+     * Khu G xếp G_ROW kệ một hàng, và một hàng có thể nằm gọn trong một làn.
+     * Gom nhóm đúng y như lúc vẽ (theo từng làn, mỗi hàng G_ROW kệ) để bấm nút
+     * trên đường ray là mở/đóng cả hàng, không phải mở lẻ một kệ.
+     */
+    const gRows = new Map();
+    [gLeft, gRight].forEach((list) => {
+      for (let i = 0; i < list.length; i += G_ROW) {
+        const codes = list.slice(i, i + G_ROW).map((rack) => rack.code);
+        codes.forEach((code) => gRows.set(code, codes));
+      }
+    });
+    return { left, right, gRows };
   }, [map, zoneFilter]);
 
-  /** Khu G xếp 5 kệ một hàng: mở/đóng 1 kệ là mở/đóng cả hàng cho đều. */
-  const gRows = useMemo(() => {
-    const rows = [];
-    for (let i = 0; i < layout.g.length; i += G_COLS) rows.push(layout.g.slice(i, i + G_COLS));
-    const byCode = new Map();
-    rows.forEach((row) => row.forEach((rack) => byCode.set(rack.code, row.map((item) => item.code))));
-    return byCode;
-  }, [layout.g]);
+  /** Nhóm kệ G theo hàng — dùng chung cho nút đường ray, ô tìm thấy và thẻ chi tiết. */
+  const gRows = layout.gRows;
 
   const cellByLoc = useMemo(() => {
     const index = new Map();
@@ -259,9 +342,9 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
     };
     const hits = new Map();
     // 1) Theo mã ô — tìm được cả ô trống. Gõ "A3-3-12", "a3 3 12" hay "gif3a3312" đều ra.
-    // So với mã rút gọn (bỏ "GIF3-") để gõ "g" chỉ ra khu G, không phải mọi ô.
+    // So với mã rút gọn (bỏ "GIF3-" / "GIF10-") để gõ "g" chỉ ra khu G, không phải mọi ô.
     cells.forEach((cell) => {
-      const short = cell.loc.replace(/^gif3-/i, '');
+      const short = cell.loc.replace(/^gif(?:3|10)-/i, '');
       if (flatOk(short)) {
         hits.set(cell.loc, { loc: cell.loc, list: slots[cell.loc] ?? [], hit: null });
       }
@@ -356,12 +439,16 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
     [openLoc, slots],
   );
   const openCell = openLoc ? cellByLoc.get(openLoc) : null;
+  /* Yêu cầu nhập kho chính thức chỉ mở được khi mọi PO trong ô đã hoàn thành kiểm bên ERP. */
+  const openAllInspected = openItems.length > 0
+    && openItems.every((entry) => entry.inspect_state === 'done');
+  const openNotInspected = openItems.filter((entry) => entry.inspect_state !== 'done').length;
 
   const removeOne = async (loc, key) => {
     if (busy) return;
     setBusy(true);
     try {
-      const result = await api.removeFromShelfSlot(loc, [key]);
+      const result = await api.removeFromShelfSlot(wh, loc, [key]);
       setData((current) => {
         if (!current) return current;
         const next = { ...current.slots };
@@ -375,6 +462,8 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
         return { ...current, slots: next, fill: nextFill, stats: result.warehouse ?? current.stats };
       });
       if (!(result.items ?? []).length) setOpenLoc('');
+      /* Báo cho trang PO biết dữ liệu vừa đổi để đếm lại "PO đã lên kệ" và tải lại danh sách. */
+      onChanged?.();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -388,7 +477,7 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
   const saveFill = async (loc, pct) => {
     if (!loc) return;
     try {
-      await api.setSlotFill(loc, pct);
+      await api.setSlotFill(wh, loc, pct);
       setData((current) => {
         if (!current) return current;
         const next = { ...(current.fill ?? {}) };
@@ -414,8 +503,21 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
   const renderRack = (rack, showChev = true) => {
     const own = byRack.get(rack.code) ?? EMPTY_CELLS;
     const isOpen = openRacks.has(rack.code);
-    /** Làn phải (C, D1→D14) đánh số ô từ phải sang trái như ngoài kho. */
-    const rtl = rack.label.c > LANE_SPLIT;
+    /**
+     * Chỉ dựng các ô bên trong với dãy đã từng mở. Sơ đồ có hàng nghìn ô, dựng hết
+     * một lượt là nguyên nhân chính khiến mở trang / đổi kho phải chờ.
+     */
+    if (isOpen) seenRef.current.add(rack.code);
+    const showBody = isOpen || seenRef.current.has(rack.code);
+    /**
+     * Hai thứ khác nhau, đừng dùng lẫn:
+     * - `rtl`  = hướng đánh số ô bên trong kệ (theo dữ liệu `dir`, giống file Excel).
+     * - `mirror` = soi gương cả hàng kệ theo LÀN: làn phải thì mã kệ + số ô dồn sang phải.
+     *   F3 dùng làn để soi gương (giống cách vẽ trong Excel); F10 giữ như cũ.
+     */
+    const laneRight = rack.label.c > LANE_SPLIT;
+    const rtl = rack.dir ? rack.dir === 'rtl' : laneRight;
+    const mirror = wh === 'F3' ? laneRight : rtl;
     const used = own.filter((cell) => (slots[cell.loc]?.length ?? 0) > 0).length;
     const pct = own.length ? Math.round((used / own.length) * 100) : 0;
     return (
@@ -431,7 +533,7 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
         <button
           type="button"
           className="wp-rack-head"
-          data-rtl={rtl}
+          data-rtl={mirror}
           aria-expanded={isOpen}
           onClick={() => toggleRack(rack.code)}
           title={materialsText(rack, lang)}
@@ -444,22 +546,25 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
           {showChev && <ChevronDown size={13} className="wp-chev" />}
         </button>
 
-        {/* Luôn render sẵn phần thân để đóng/mở chỉ là chuyển chiều cao → mượt, không giật */}
-        <div className="wp-rack-body is-anim" data-open={isOpen} inert={!isOpen || undefined}>
-          <div className="wp-rack-body-in">
-            <RackBody
-              rack={rack}
-              own={own}
-              rtl={rtl}
-              slots={slots}
-              fill={fill}
-              matchedLocs={matchedLocs}
-              openLoc={openLoc}
-              onPick={pickSlot}
-              lang={lang}
-            />
+        {/* Dãy từng mở thì giữ sẵn phần thân để đóng/mở chỉ là chuyển chiều cao → mượt */}
+        {showBody && (
+          <div className="wp-rack-body is-anim" data-open={isOpen} inert={!isOpen || undefined}>
+            <div className="wp-rack-body-in">
+              <RackBody
+                rack={rack}
+                own={own}
+                rtl={rtl}
+                mirror={mirror}
+                slots={slots}
+                fill={fill}
+                matchedLocs={matchedLocs}
+                openLoc={openLoc}
+                onPick={pickSlot}
+                lang={lang}
+              />
+            </div>
           </div>
-        </div>
+        )}
       </section>
     );
   };
@@ -477,10 +582,15 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
     const out = [];
     const mirrored = side === 'right';
     let lastZone = '';
+    /**
+     * Một khu có thể nằm ở cả hai làn (ví dụ D15–D18 một bên, D1–D14 bên đối diện).
+     * Nhãn khu chỉ in một lần; làn còn lại ghi "tiếp" cho biết vẫn là khu đó,
+     * không in lại tên khu làm người xem tưởng có hai khu khác nhau.
+     */
     const pushGroupHead = (zone) => {
-      out.push(<span className="wp-rail-slot" key={`rs-${zone}`} />);
+      out.push(<span className="wp-rail-slot" key={`rs-${side}-${zone}`} />);
       out.push(
-        <div className="wp-group" key={`group-${zone}`} data-zone={zone} data-mirror={mirrored}>
+        <div className="wp-group" key={`group-${side}-${zone}`} data-zone={zone} data-mirror={mirrored}>
           {mirrored ? (
             <>
               <span>{zoneLabel(zone)}</span>
@@ -498,6 +608,13 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
     let i = 0;
     while (i < racks.length) {
       const rack = racks[i];
+      /** Hàng trống để bù chỗ thiếu mặt kệ — giữ hai làn thẳng hàng nhau. */
+      if (rack.gap) {
+        out.push(<span className="wp-rail-slot" key={`rail-gap-${rack.r}`} />);
+        out.push(<div className="wp-gap" key={`gap-${rack.r}`} />);
+        i += 1;
+        continue;
+      }
       if (rack.zone !== lastZone) {
         lastZone = rack.zone;
         pushGroupHead(rack.zone);
@@ -574,6 +691,21 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
         actionSlot,
       )}
       <div className="wh-toolbar">
+        {/* Chọn kho: F3 là kho đang chạy, F10 là kho mới — mỗi kho có sơ đồ riêng. */}
+        <div className="wh-whs" role="group" aria-label={t('wh.whPick')} title={t('wh.whPick')}>
+          {WAREHOUSES.map((code) => (
+            <button
+              key={code}
+              type="button"
+              className="wh-wh"
+              data-on={wh === code}
+              aria-pressed={wh === code}
+              onClick={() => switchWh(code)}
+            >
+              {t('wh.whName', { wh: code })}
+            </button>
+          ))}
+        </div>
         <div className="wh-search">
           <Search size={14} aria-hidden="true" />
           <input
@@ -668,8 +800,9 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
                 }}
               >
                 <code>{loc}</code>
-                <span className="wh-result-po">{hit?.po_no ?? t('wh.slotEmptyShort')}</span>
-                <span className="wh-result-name">{hit?.mat_name ?? ''}</span>
+                {/* Tìm theo mã ô thì chưa có "hit"; ô có hàng vẫn phải hiện số PO, không phải "ô trống". */}
+                <span className="wh-result-po">{hit?.po_no ?? list[0]?.po_no ?? t('wh.slotEmptyShort')}</span>
+                <span className="wh-result-name">{hit?.mat_name ?? list[0]?.mat_name ?? ''}</span>
                 <span className="wh-result-count">{list.length > 0 ? `${list.length} PO` : ''}</span>
               </button>
             ))}
@@ -678,12 +811,12 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
         </div>
       )}
 
-      <div className="wp-plan" role="region" aria-label={t('wh.pageTitle')} ref={planRef}>
+      <div className="wp-plan" role="region" aria-label={t('wh.pageTitle', { wh })} ref={planRef}>
         {!map && <div className="wh-empty">{loading ? t('wh.loading') : t('wh.noResult')}</div>}
 
         {map && (
           <>
-            <div className="wp-lanes" data-single={!layout.left.length || !layout.right.length}>
+            <div className="wp-lanes" data-wh={wh} data-single={!layout.left.length || !layout.right.length}>
               {layout.left.length > 0 && (
                 <div className="wp-lane">
                   <div className="wp-lane-list">{renderLane(layout.left, 'left')}</div>
@@ -705,19 +838,21 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
       </div>
 
       {openLoc && (
-        <aside className="wh-drawer">
-          <div className="wh-drawer-head">
-            <div>
-              <span className="wh-drawer-label">{t('wh.locTitle')}</span>
-              {/* key theo ô: đổi ô là nháy lại tên, khớp nhịp với ô sáng trên sơ đồ */}
-              <code key={openLoc}>{openLoc}</code>
-              {openCell && <span className="wh-drawer-sub">{openCell.rack} · {t('wh.layerShort', { n: openCell.layer })}</span>}
+        <>
+          <div className="wh-drawer-backdrop" onClick={() => setOpenLoc('')} />
+          <aside className="wh-drawer wh-drawer-center" role="dialog" aria-modal="true" aria-label={openLoc}>
+            <div className="wh-drawer-head">
+              <div>
+                <span className="wh-drawer-label">{t('wh.locTitle')}</span>
+                {/* key theo ô: đổi ô là nháy lại tên, khớp nhịp với ô sáng trên sơ đồ */}
+                <code key={openLoc}>{openLoc}</code>
+                {openCell && <span className="wh-drawer-sub">{openCell.rack} · {t('wh.layerShort', { n: openCell.layer })}</span>}
+              </div>
+              <button type="button" className="btn-icon" onClick={() => setOpenLoc('')}
+                      aria-label={t('wh.close')} title={t('wh.close')}>
+                <X size={15} />
+              </button>
             </div>
-            <button type="button" className="btn-icon" onClick={() => setOpenLoc('')}
-                    aria-label={t('wh.close')} title={t('wh.close')}>
-              <X size={15} />
-            </button>
-          </div>
 
           {/* Mức độ đầy: chỉ ô đang có hàng mới cần đo. Kéo là lưu luôn. */}
           {openItems.length > 0 && (
@@ -758,9 +893,15 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
                 key={entry.key}
                 style={entry.color && colorHex(entry.color) ? { '--sw': colorHex(entry.color) } : undefined}
               >
-                {/* Dòng 1: số PO + nút bỏ khỏi ô */}
+                {/* Dòng 1: số PO + ngày lên kệ + nút bỏ khỏi ô */}
                 <div className="wh-item-head">
                   <span className="wh-item-po">{entry.po_no}</span>
+                  {entry.po_id != null && (
+                    <span className="wh-item-id">ID {entry.po_id}</span>
+                  )}
+                  {entry.on && (
+                    <span className="wh-item-date" data-future={entry.on > todayIso}>{formatDate(entry.on)}</span>
+                  )}
                   <button
                     type="button"
                     className="wh-item-remove"
@@ -772,29 +913,98 @@ export default function WarehousePage({ reloadKey = 0, active = true, dataMode =
                     <Trash2 size={13} />
                   </button>
                 </div>
-                <div className="wh-item-mat">{entry.mat_no}</div>
-                <div className="wh-item-name" title={entry.mat_name}>{entry.mat_name}</div>
-                <div className="wh-item-meta">
-                  {entry.on && (
-                    <span className="wh-item-date" data-future={entry.on > todayIso}>
-                      {formatDate(entry.on)}
+                <div className="wh-item-line">
+                  <span className="wh-item-mat">{entry.mat_no}</span>
+                  <span className="wh-item-name" title={entry.mat_name}>{entry.mat_name}</span>
+                </div>
+                {/* Số lượng đặt · số lượng trong ô · trạng thái kiểm: một hàng cho gọn */}
+                <div className="wh-item-stats">
+                  {entry.po_qty != null && (
+                    <span className="wh-stat">
+                      <em>{t('wh.poQty')}</em>
+                      <b>{formatNumber(entry.po_qty)} {entry.po_unit || entry.unit}</b>
                     </span>
                   )}
-                  {entry.qty != null && <span className="wh-item-qty">{formatNumber(entry.qty)} {entry.unit}</span>}
-                  <span className="wh-item-detail">
-                    {[
-                      entry.rolls != null ? `${formatNumber(entry.rolls)} ${t('wh.unitRollShort')}` : null,
-                      entry.boxes != null ? `${formatNumber(entry.boxes)} ${t('wh.unitBoxShort')}` : null,
-                      colorLabel(entry.color, t) || null,
-                      entry.note || null,
-                    ].filter(Boolean).join(' · ') || t('wh.detailDash')}
-                  </span>
+                  {entry.qty != null && (
+                    <span className="wh-stat is-slot">
+                      <em>{t('wh.qtyInSlot')}</em>
+                      <b>{formatNumber(entry.qty)} {entry.unit}</b>
+                    </span>
+                  )}
+                  {entry.inspect_state && (
+                    <span className="wh-inspect" data-state={entry.inspect_state}
+                          title={t(`inspect.${entry.inspect_state}Hint`)}>
+                      {t(`inspect.${entry.inspect_state}`)}
+                      {entry.inspect_at && (
+                        <i className="wh-inspect-date">{formatDate(String(entry.inspect_at).slice(0, 10))}</i>
+                      )}
+                    </span>
+                  )}
                 </div>
+                {/* Cuộn / thùng / màu / ghi chú là ghi chú riêng của người dùng, đựng trong khung riêng */}
+                {(entry.rolls != null || entry.boxes != null || entry.note || colorLabel(entry.color, t)) && (
+                  <div className="wh-item-notes">
+                    <span className="wh-item-notes-label">{t('wh.notesShort')}</span>
+                    {entry.rolls != null && (
+                      <span className="wh-note-chip">{t('wh.unitRollShort')}: {formatNumber(entry.rolls)}</span>
+                    )}
+                    {entry.boxes != null && (
+                      <span className="wh-note-chip">{t('wh.unitBoxShort')}: {formatNumber(entry.boxes)}</span>
+                    )}
+                    {colorLabel(entry.color, t) && (
+                      <span className="wh-note-color">
+                        <i style={{ background: colorHex(entry.color) || '#e6dcf4' }} />
+                        {colorLabel(entry.color, t)}
+                      </span>
+                    )}
+                    {entry.note && <span className="wh-note-text">{entry.note}</span>}
+                  </div>
+                )}
               </div>
             ))}
           </div>
+
+          {/* Gửi yêu cầu nhập kho chính thức cho đúng các PO đang nằm trong ô này.
+              Chỉ bấm được khi tất cả PO trong ô đã hoàn thành kiểm bên ERP. */}
+          {openItems.length > 0 && (
+            <div className="wh-drawer-foot">
+              {inboundOk && <em className="wh-inbound-ok">{inboundOk}</em>}
+              <button
+                type="button"
+                className="btn btn-primary wh-inbound-btn"
+                onClick={() => {
+                  setInboundOk('');
+                  setInboundItems(openItems.map((entry) => ({ ...entry, loc: openLoc })));
+                }}
+                disabled={!openAllInspected}
+                title={openAllInspected ? t('inbound.sub') : t('inbound.blocked')}
+              >
+                <ClipboardCheck size={14} />
+                {t('inbound.title')}
+              </button>
+              {!openAllInspected && (
+                <em className="wh-inbound-hint">{t('inbound.bySlot', { n: openNotInspected })}</em>
+              )}
+            </div>
+          )}
         </aside>
+        </>
+      )}
+
+      {inboundItems && (
+        <RequestInboundModal
+          items={inboundItems}
+          onClose={() => setInboundItems(null)}
+          onSent={(result) => {
+            setInboundItems(null);
+            setInboundOk(t('inbound.sent', { n: result?.recipients?.length ?? 0 }));
+          }}
+        />
       )}
     </div>
   );
 }
+
+/* Sơ đồ kho giữ nguyên trong DOM khi chuyển tab: bọc memo để đổi bộ lọc bên danh sách PO
+   không phải vẽ lại toàn bộ hàng nghìn ô. */
+export default memo(WarehousePage);

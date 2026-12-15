@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import {
   Check,
   ChevronDown,
+  ClipboardList,
   FlaskConical,
   KeyRound,
   Languages,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 
 import LangSwitch from './LangSwitch.jsx';
+import NoticeBell from './NoticeBell.jsx';
 import { LANGS, useI18n } from '../lib/i18n.jsx';
 import initialsOf from '../lib/initials.js';
 
@@ -23,8 +25,10 @@ export default function AppHeader({
   section = 'list',
   groupCount = 0,
   rackCount = 0,
+  issueCount = 0,
   onOpenWarehouse,
   onOpenList,
+  onOpenIssues,
   onOpenDashboard,
   onOpenUsers,
   onOpenGroups,
@@ -53,7 +57,9 @@ export default function AppHeader({
     ? t('header.badgeWh')
     : inDashboard
       ? t('db.badge')
-      : section === 'users'
+      : section === 'issue'
+        ? t('issue.badge')
+        : section === 'users'
         ? t('users.badge')
         : t('header.badge');
 
@@ -61,6 +67,13 @@ export default function AppHeader({
   // Quản lý tài khoản không còn là tab riêng — nằm trong menu tài khoản (chỉ admin).
   const tabs = [
     { id: 'list', label: t('user.poList'), Icon: Table2, go: onOpenList },
+    {
+      id: 'issue',
+      label: t('issue.tab'),
+      Icon: ClipboardList,
+      go: onOpenIssues,
+      count: issueCount ?? 0,
+    },
     { id: 'warehouse', label: t('user.warehouse'), Icon: Warehouse, go: onOpenWarehouse },
     { id: 'dashboard', label: t('db.tab'), Icon: LayoutDashboard, go: onOpenDashboard },
   ];
@@ -103,7 +116,7 @@ export default function AppHeader({
       </div>
 
       <nav className="app-tabs" role="tablist" aria-label={t('tabs.title')}>
-        {tabs.map(({ id, label, Icon, go }) => {
+        {tabs.map(({ id, label, Icon, go, count }) => {
           const on = section === id;
           return (
             <button
@@ -117,6 +130,7 @@ export default function AppHeader({
             >
               <Icon size={13} />
               <span>{label}</span>
+              {count > 0 && <b className="app-tab-count">{count > 999 ? '999+' : count}</b>}
             </button>
           );
         })}
@@ -136,6 +150,9 @@ export default function AppHeader({
         <span className="header-slot" id="swh-header-slot" />
 
         <LangSwitch />
+
+        {/* Hộp thông báo của tài khoản: yêu cầu nhập kho chính thức do người khác gửi */}
+        <NoticeBell enabled={user?.role !== 'guest'} issueCount={issueCount} onOpenIssues={onOpenIssues} />
 
         <div className="user-menu-wrap" ref={wrapRef}>
           <button

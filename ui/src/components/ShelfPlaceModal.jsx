@@ -6,15 +6,49 @@ import { api } from '../api.js';
 import DatePicker from './DatePicker.jsx';
 import { useI18n } from '../lib/i18n.jsx';
 import { formatNumber } from '../lib/format.js';
-import { materialsText, warehouseLabel } from '../lib/warehouse.js';
+import { materialsText, WAREHOUSES, warehouseLabel, warehouseOfLoc } from '../lib/warehouse.js';
 
 /** Giống trang kho: nhãn dãy nằm bên trái (<= cột này) là làn trái. */
 const LANE_SPLIT = 16;
 
-const shortLoc = (loc) => String(loc ?? '').replace(/^GIF3-/, '');
+/**
+ * Sơ đồ + dãy kệ của từng kho, giữ lại sau khi hộp thoại đóng.
+ * Đổi tab Kho F3 / Kho F10 thì vẽ ngay từ đây rồi mới làm mới ngầm,
+ * không phải nhìn màn hình "đang tải" mỗi lần bấm.
+ */
+const WH_CACHE = new Map();
+
+/**
+ * Chia một tổng số lượng cho nhiều ô: các ô bằng nhau, phần lẻ dồn cho các ô đầu
+ * để cộng lại vẫn đúng bằng tổng ban đầu (không bị nhân lên khi xếp nhiều ô).
+ * Tổng là số nguyên thì chia ra số nguyên (857 / 3 → 286, 286, 285) cho dễ đếm hàng;
+ * tổng có phần thập phân (vải tính bằng mét…) thì giữ 3 số lẻ.
+ */
+const evenSplit = (total, count) => {
+  const n = Math.max(1, count);
+  const value = Number(total) || 0;
+  if (!value) return Array(n).fill(0);
+  const round3 = (num) => Math.round(num * 1000) / 1000;
+  if (!Number.isInteger(value)) {
+    const share = round3(value / n);
+    const out = Array(n).fill(share);
+    out[n - 1] = round3(value - share * (n - 1));
+    return out;
+  }
+  const base = Math.floor(value / n);
+  const extra = value - base * n;
+  return Array.from({ length: n }, (_, i) => base + (i < extra ? 1 : 0));
+};
+
+const shortLoc = (loc) => String(loc ?? '').replace(/^GIF(?:3|10)-/, '');
 const shelfKeyOf = (row) => `${row.po_no}|${row.po_id}|${row.mat_no}`;
 /* Chọn đơn vị trước, rồi mới nhập số lượng: cuộn hay thùng. */
 const UNITS = ['roll', 'box'];
+/**
+ * Đơn vị gợi ý sẵn theo mã NPL: M3 và M6 đóng thùng, các mã còn lại tính theo cuộn.
+ * Chỉ là gợi ý — người dùng vẫn bấm đổi được.
+ */
+const defaultUnitFor = (row) => (/^M[36]/i.test(String(row?.mat_no ?? '').trim()) ? 'box' : 'roll');
 /* Bảng màu hay dùng — chỉ lưu mã màu, hiển thị đổi theo ngôn ngữ đang xem. */
 const COLORS = [
   { key: 'white', hex: '#ffffff' },
@@ -141,8 +175,13 @@ function SlotSelect({ value, options, onChange, ariaLabel, variant = 'field' }) 
  * Người quản lý tự ước lượng số ô cần dùng, hệ thống gợi ý ô trống đúng khu nguyên liệu;
  * bấm vào ô khác trên sơ đồ để đổi nếu thấy gợi ý chưa hợp.
  */
-export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRacks }) {
+export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDone, onConfigureRacks }) {
   const { t, lang } = useI18n();
+  /** Kho đang xếp hàng lên: F3 hoặc F10 — đổi kho thì chọn lại ô từ đầu. */
+  const [wh, setWh] = useState(() => {
+    const fromShelf = warehouseOfLoc(items.find((row) => row.shelf_loc)?.shelf_loc);
+    return fromShelf || defaultWh || 'F3';
+  });
   const [data, setData] = useState(null);
   const [need, setNeed] = useState(items.length || 1);
   const [picked, setPicked] = useState([]);
@@ -154,13 +193,20 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
   const [extraSlots, setExtraSlots] = useState({});
   /** PO thứ mấy → số cuộn / số thùng / màu sắc / ghi chú người dùng nhập. */
   const [details, setDetails] = useState({});
+  /**
+   * PO thứ mấy → { ô kệ: số lượng của riêng ô đó }.
+   * Hệ thống chia đều tổng cho các ô trước, người dùng sửa lại từng ô nếu thấy chưa hợp.
+   */
+  const [slotQty, setSlotQty] = useState({});
+  /** Chữ ký (tổng + danh sách ô) lần chia gần nhất, để không ghi đè số người dùng đã sửa. */
+  const splitSig = useRef({});
 
   /** Ghi một phần thông tin chi tiết của PO (đơn vị / số lượng / màu / ghi chú). */
   const setDetail = (index, patch) => {
     setDetails((current) => ({
       ...current,
       [index]: {
-        unit: 'roll', qty: '', color: '', note: '',
+        unit: defaultUnitFor(items[index]), qty: '', color: '', note: '',
         ...(current[index] ?? {}),
         ...patch,
       },
@@ -176,11 +222,26 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
     const next = Math.max(0, Math.round((Number.isFinite(raw) ? raw : 0) + delta));
     setDetail(index, { qty: String(next) });
   };
+
+  /** Số lượng riêng của một ô trong cùng một PO. */
+  const slotQtyOf = (index, loc) => slotQty[index]?.[loc] ?? '';
+  const setSlotQtyOf = (index, loc, value) => {
+    const clean = String(value).replace(/[^0-9.]/g, '');
+    setSlotQty((current) => ({ ...current, [index]: { ...(current[index] ?? {}), [loc]: clean } }));
+  };
+
+  /** Cộng số đã chia của các ô thuộc một PO — để đối chiếu với tổng người dùng nhập. */
+  const splitSum = (index, locs) => locs.reduce((sum, loc) => sum + (Number(slotQtyOf(index, loc)) || 0), 0);
   /** Dãy kệ người dùng khai báo trong mục tài khoản — gợi ý sẽ ưu tiên các dãy này. */
   const [myRacks, setMyRacks] = useState([]);
   const [openRacks, setOpenRacks] = useState(() => new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /**
+   * Sau khi xếp hàng xong: bước đặt mức độ đầy cho từng ô vừa xếp.
+   * null = chưa tới bước này; người dùng đặt ngay hoặc bấm "Để sau".
+   */
+  const [fillStep, setFillStep] = useState(null);
   /* Ngay len ke thuc te: mac dinh hom nay; doi sang ngay khac neu o ke duoc giu truoc. */
   const [placedOn, setPlacedOn] = useState(() => {
     const now = new Date();
@@ -198,16 +259,45 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
   useEffect(() => {
     let alive = true;
     const controller = new AbortController();
+    /* Đổi kho thì bỏ hết ô của kho cũ, chọn lại từ đầu cho khỏi lẫn. */
+    setPicked([]);
+    setFixedLoc({});
+    setExtraSlots({});
+    setTouched(false);
+    setOpenRacks(new Set());
+    /* Cho phép gợi ý ô trống chạy lại theo sơ đồ của kho mới. */
+    setReady(false);
+    /* Kho đã từng mở: vẽ ngay bằng bản trong bộ nhớ, không hiện màn hình chờ. */
+    const cached = WH_CACHE.get(wh);
+    if (cached) {
+      setMyRacks(cached.racks);
+      setData(cached.layout);
+      setBoot(true);
+    } else {
+      setData(null);
+      setBoot(false);
+    }
     // Lấy sơ đồ kho và cấu hình "dãy kệ tôi quản lý" cùng lúc, để lần gợi ý đầu tiên đã tính đến cấu hình.
     Promise.all([
-      api.warehouseF3(controller.signal),
-      api.myRacks(controller.signal).catch(() => ({ racks: [] })),
+      api.warehouse(wh, controller.signal),
+      api.myRacks(wh, controller.signal).catch(() => ({ racks: [] })),
     ])
-      .then(([f3, mine]) => {
+      .then(([layout, mine]) => {
         if (!alive) return;
-        setMyRacks(mine?.racks ?? []);
-        setData(f3);
+        const racks = mine?.racks ?? [];
+        WH_CACHE.set(wh, { layout, racks });
+        setMyRacks(racks);
+        setData(layout);
         setBoot(true);
+        /* Kho còn lại nạp sẵn ngầm để lần chuyển tab sau là tức thì. */
+        const other = WAREHOUSES.find((code) => code !== wh);
+        if (other && !WH_CACHE.has(other)) {
+          Promise.all([api.warehouse(other), api.myRacks(other).catch(() => ({ racks: [] }))])
+            .then(([layout2, mine2]) => {
+              WH_CACHE.set(other, { layout: layout2, racks: mine2?.racks ?? [] });
+            })
+            .catch(() => {});
+        }
       })
       .catch((err) => {
         if (!alive || err.name === 'AbortError') return;
@@ -217,7 +307,7 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
       alive = false;
       controller.abort();
     };
-  }, []);
+  }, [wh]);
 
   useEffect(() => {
     const onKey = (event) => {
@@ -525,6 +615,32 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
     return list;
   }), [items, assignment, picked, extraSlots]);
 
+  /**
+   * Chia đều số lượng ĐẶT CỦA PO cho các ô của cùng một PO (điền sẵn để người dùng đổi nếu cần).
+   * Chỉ chia lại khi số PO hoặc danh sách ô thay đổi — sửa tay từng ô thì giữ nguyên.
+   */
+  useEffect(() => {
+    setSlotQty((current) => {
+      const next = { ...current };
+      let changed = false;
+      items.forEach((row, index) => {
+        const locs = locLists[index] ?? [];
+        if (!locs.length) return;
+        const total = Number(row.po_qty) || 0;
+        const sig = `${total}|${locs.join('>')}`;
+        if (splitSig.current[index] === sig) return;
+        splitSig.current[index] = sig;
+        const shares = evenSplit(total, locs.length);
+        next[index] = {};
+        locs.forEach((loc, i) => {
+          next[index][loc] = shares[i] ? String(shares[i]) : '';
+        });
+        changed = true;
+      });
+      return changed ? next : current;
+    });
+  }, [items, locLists]);
+
   const perSlot = useMemo(() => {
     const bag = new Map();
     locLists.forEach((list, index) => {
@@ -576,25 +692,50 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
     setBusy(true);
     setError('');
     try {
+      /* Tổng số lượng các ô phải khớp số lượng đặt của PO, nếu không thì không cho lưu:
+         lệch nghĩa là hàng trên kệ không đúng bằng hàng của PO. */
+      const bad = [];
+      items.forEach((row, index) => {
+        const locs = locLists[index] ?? [];
+        if (locs.length < 2) return;
+        const poQty = Number(row.po_qty) || 0;
+        const filled = locs.some((loc) => String(slotQtyOf(index, loc)).trim() !== '');
+        const sum = splitSum(index, locs);
+        if (poQty > 0 && filled && Math.abs(sum - poQty) > 0.0001) {
+          bad.push(`${row.po_no}: ${formatNumber(sum)} / ${formatNumber(poQty)}`);
+        }
+      });
+      if (bad.length) {
+        setError(t('wh.splitMismatch', { detail: bad.join(' · ') }));
+        return;
+      }
       const groups = new Map();
       items.forEach((row, index) => {
         const detail = details[index] ?? {};
-        /* Số 0 là giá trị mặc định, coi như chưa nhập → lưu trống cho sạch dữ liệu. */
-        const rawQty = qtyOf(index);
-        const qty = rawQty === '0' ? '' : rawQty;
-        locLists[index].forEach((loc) => {
+        const locs = locLists[index];
+        /* Số lượng theo đơn vị của PO chia đều cho các ô, cộng lại đúng bằng tổng PO
+           (trước đây ô nào cũng ghi nguyên số PO nên xếp 3 ô là thành gấp 3). */
+        const poShares = evenSplit(Number(row.po_qty) || 0, locs.length);
+        locs.forEach((loc, at) => {
           if (!groups.has(loc)) groups.set(loc, []);
+          /* Ô này đã được điền sẵn phần chia đều; người dùng đổi thì lấy số đã đổi. */
+          const own = slotQtyOf(index, loc);
+          const qty = String(own).trim() !== '' ? own : (poShares[at] ? String(poShares[at]) : '');
+          /* Cuộn / thùng / màu / ghi chú là ghi chú riêng của người dùng, không phải số
+             lượng chia cho ô: ghi giống nhau ở mọi ô để mở ô nào cũng thấy cùng thông tin. */
+          const noteQty = String(detail.qty ?? '').trim();
+          const unitOfRow = detail.unit ?? defaultUnitFor(row);
           groups.get(loc).push({
             key: shelfKeyOf(row),
             po_no: row.po_no,
             po_id: row.po_id,
             mat_no: row.mat_no,
             mat_name: row.mat_name,
-            qty: row.po_qty,
-            unit: row.unit,
+            qty,
+            unit: row.unit ?? row.po_unit_no ?? '',
             /* Chỉ một trong hai cột được ghi, tuỳ người dùng chọn cuộn hay thùng. */
-            rolls: detail.unit === 'box' ? '' : qty,
-            boxes: detail.unit === 'box' ? qty : '',
+            rolls: unitOfRow !== 'box' ? noteQty : '',
+            boxes: unitOfRow === 'box' ? noteQty : '',
             color: detail.color ?? '',
             note: detail.note ?? '',
           });
@@ -607,17 +748,63 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
         const key = shelfKeyOf(items[index]);
         const keep = locLists[index];
         for (const from of oldLocsOf.get(key) ?? []) {
-          if (!keep.includes(from)) await api.removeFromShelfSlot(from, [key]);
+          if (!keep.includes(from)) await api.removeFromShelfSlot(warehouseOfLoc(from) || wh, from, [key]);
         }
       }
       for (const loc of locs) {
-        const result = await api.placeOnShelf(loc, groups.get(loc), placedOn);
+        const result = await api.placeOnShelf(wh, loc, groups.get(loc), placedOn);
         added += result?.added ?? groups.get(loc).length;
       }
-      onDone({ added, loc: locs.map(shortLoc).join(', '), locs });
+      /* Xếp xong thì sang bước đặt mức độ đầy cho từng ô vừa xếp (đặt ngay hoặc để sau). */
+      setFillStep({
+        locs,
+        added,
+        poCount: items.length,
+        pct: Object.fromEntries(locs.map((loc) => [loc, 100])),
+      });
     } catch (err) {
       setError(err.message);
     } finally {
+      setBusy(false);
+    }
+  };
+
+  /**
+   * Đóng hộp thoại sau khi xếp xong.
+   * `deferred` = người dùng chọn "Để sau": còn phải đặt mức độ đầy nên quay về sơ đồ mở đúng ô.
+   * Đã lưu mức độ đầy rồi thì không mở lại bảng đặt % nữa.
+   */
+  const closeAfterPlace = (deferred = false) => {
+    if (!fillStep) return;
+    onDone({
+      added: fillStep.added,
+      loc: fillStep.locs.map(shortLoc).join(', '),
+      locs: fillStep.locs,
+      deferred: Boolean(deferred),
+    });
+  };
+
+  /** Đổi % của một ô trong bước đặt mức độ đầy. */
+  const changeFillPct = (loc, value) => {
+    const pct = Math.max(0, Math.min(100, Math.round(Number(value) || 0)));
+    setFillStep((current) => (current
+      ? { ...current, pct: { ...current.pct, [loc]: pct } }
+      : current));
+  };
+
+  /** Lưu mức độ đầy cho tất cả ô vừa xếp rồi đóng. */
+  const saveFillStep = async () => {
+    if (!fillStep || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      for (const loc of fillStep.locs) {
+        await api.setSlotFill(wh, loc, fillStep.pct[loc] ?? 0);
+      }
+      setBusy(false);
+      closeAfterPlace(false);
+    } catch (err) {
+      setError(err.message);
       setBusy(false);
     }
   };
@@ -629,11 +816,16 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
     const layers = [...new Set(own.map((cell) => cell.layer))].sort((a, b) => a - b);
     const perLayer = layers.reduce((max, layer) => Math.max(max, own.filter((cell) => cell.layer === layer).length), 1);
     const pickedHere = own.filter((cell) => picked.includes(cell.loc)).length;
-    /** Làn phải (C, D1→D14) đánh số ô từ phải sang trái như ngoài kho. */
-    const rtl = rack.label.c > LANE_SPLIT;
+    /**
+     * `rtl` = hướng đánh số ô bên trong kệ (theo dữ liệu `dir`).
+     * `mirror` = soi gương cả hàng kệ theo làn (làn phải: mã kệ dồn sang phải) — F3 theo làn như Excel.
+     */
+    const laneRight = rack.label.c > LANE_SPLIT;
+    const rtl = rack.dir ? rack.dir === 'rtl' : laneRight;
+    const mirror = wh === 'F3' ? laneRight : rtl;
     return (
       <section key={rack.code} className="wp-rack" data-zone={rack.zone} data-open={isOpen} data-hot={pickedHere > 0}>
-        <button type="button" className="wp-rack-head" data-rtl={rtl} aria-expanded={isOpen} onClick={() => toggleRack(rack.code)} title={materialsText(rack, lang)}>
+        <button type="button" className="wp-rack-head" data-rtl={mirror} aria-expanded={isOpen} onClick={() => toggleRack(rack.code)} title={materialsText(rack, lang)}>
           <span className="wp-bar" />
           <b className="wp-code">{rack.code}</b>
           <span className="wp-meta">{own.length - used} {t('wh.free')}</span>
@@ -645,7 +837,7 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
         {isOpen && (
           <div className="wp-rack-body">
             {layers.map((layer) => (
-              <div className="wp-row" key={layer} data-rtl={rtl}>
+              <div className="wp-row" key={layer} data-rtl={mirror}>
                 <span className="wp-lv">{t('wh.layerShort', { n: layer })}</span>
                 <div className="wp-slots" style={{ '--n': perLayer }}>
                   {own.filter((cell) => cell.layer === layer).slice().sort((a, b) => (
@@ -705,49 +897,37 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
   };
 
   const lane = (rack) => (rack.label.c <= LANE_SPLIT ? 'left' : 'right');
-  // Khu G (kệ sắt dự phòng) nằm luôn trong làn theo đúng cột của nó, dùng chung kiểu thẻ + đường nối.
-  const gLeft = racks.filter((rack) => rack.zone === 'G' && lane(rack) === 'left')
-    .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
-  const gRight = racks.filter((rack) => rack.zone === 'G' && lane(rack) === 'right')
-    .sort((a, b) => a.code.localeCompare(b.code, undefined, { numeric: true }));
-  const left = [
-    ...racks.filter((rack) => rack.zone !== 'G' && lane(rack) === 'left').sort((a, b) => a.label.r - b.label.r),
-    ...gLeft,
-  ];
-  const right = [
-    ...racks.filter((rack) => rack.zone !== 'G' && lane(rack) === 'right').sort((a, b) => a.label.r - b.label.r),
-    ...gRight,
-  ];
+  /**
+   * Hộp thoại xếp kệ xếp các dãy thành một cột dọc (không đủ chỗ để hai làn nằm cạnh nhau),
+   * nên gom theo khu: mỗi khu in tên đúng một lần, các dãy của khu đó liệt kê liền mạch
+   * (làn này trước, làn đối diện sau, mỗi làn theo số hàng).
+   * Nhờ vậy khu D (D1–D18) không còn bị chẻ thành hai khối trùng tên.
+   */
+  const byRow = (list) => [...list].sort((a, b) => a.label.r - b.label.r);
+  const ordered = zoneOrder.flatMap((zone) => {
+    const inZone = racks.filter((rack) => rack.zone === zone);
+    return [
+      ...byRow(inZone.filter((rack) => lane(rack) === 'left')),
+      ...byRow(inZone.filter((rack) => lane(rack) === 'right')),
+    ];
+  });
 
   const zoneLabel = (code) => {
     const zone = zones.find((item) => item.code === code);
     return zone ? warehouseLabel(zone, lang) : code;
   };
 
-  /**
-   * Nhãn khu: làn trái đọc "A Khu vải thường" (mã trước, giống file Excel),
-   * làn phải soi gương nên đọc "Khu vải FR C" (tên trước, mã sát mép phải).
-   */
-  const renderLane = (list, side) => {
+  /** Một cột dãy kệ, mỗi khu mở đầu bằng "mã khu + tên khu". */
+  const renderLane = (list) => {
     const out = [];
     let lastZone = '';
-    const mirrored = side === 'right';
     list.forEach((rack) => {
       if (rack.zone !== lastZone) {
         lastZone = rack.zone;
         out.push(
-          <div className="wp-group" key={`group-${rack.zone}`} data-zone={rack.zone} data-mirror={mirrored}>
-            {mirrored ? (
-              <>
-                <span>{zoneLabel(rack.zone)}</span>
-                <b>{rack.zone}</b>
-              </>
-            ) : (
-              <>
-                <b>{rack.zone}</b>
-                <span>{zoneLabel(rack.zone)}</span>
-              </>
-            )}
+          <div className="wp-group" key={`group-${rack.zone}`} data-zone={rack.zone}>
+            <b>{rack.zone}</b>
+            <span>{zoneLabel(rack.zone)}</span>
           </div>,
         );
       }
@@ -756,13 +936,85 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
     return out;
   };
 
+  /* Bước 2: xếp xong rồi thì cả hộp thoại chỉ còn việc đặt mức độ đầy cho từng ô vừa xếp. */
+  if (fillStep) {
+    return (
+      <div className="po-modal-root" role="presentation">
+        <div className="po-modal-backdrop" onClick={() => closeAfterPlace(true)} />
+        <div className="place-modal pk-fillstep" role="dialog" aria-modal="true" aria-label={t('wh.fillStepTitle')}>
+          <div className="pk-fillstep-head">
+            <span className="pk-step-badge">{t('wh.fillStepBadge')}</span>
+            <h3>{t('wh.fillStepTitle')}</h3>
+            <p>{t('wh.fillStepHint')}</p>
+            <em className="pk-fillstep-sum">{t('wh.fillStepDone', { n: fillStep.poCount, m: fillStep.locs.length })}</em>
+          </div>
+          <div className="pk-fillstep-list">
+            {fillStep.locs.map((loc) => (
+              <div className="pk-fillstep-row" key={loc}>
+                <span className="pk-fillstep-loc" title={loc}>{shortLoc(loc)}</span>
+                <input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="5"
+                  value={fillStep.pct[loc] ?? 0}
+                  aria-label={`${shortLoc(loc)} · ${t('wh.fillTitle')}`}
+                  onChange={(event) => changeFillPct(loc, event.target.value)}
+                />
+                <b className="pk-fillstep-val">{fillStep.pct[loc] ?? 0}%</b>
+                <span className="pk-fillstep-ticks">
+                  {[0, 25, 50, 75, 100].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      className="pk-fillstep-tick"
+                      data-on={String((fillStep.pct[loc] ?? 0) === pct)}
+                      onClick={() => changeFillPct(loc, pct)}
+                    >
+                      {pct}
+                    </button>
+                  ))}
+                </span>
+              </div>
+            ))}
+          </div>
+          <div className="pk-fillstep-foot">
+            {error && <em className="pk-error">{error}</em>}
+            <button type="button" className="btn btn-ghost" onClick={() => closeAfterPlace(true)}>
+              {t('wh.fillLater')}
+            </button>
+            <button type="button" className="btn btn-primary" onClick={saveFillStep} disabled={busy}>
+              {busy ? t('wh.saving') : t('wh.fillSave')}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="po-modal-root" role="presentation">
       <div className="po-modal-backdrop" onClick={onClose} />
-      <div className="place-modal is-wide" role="dialog" aria-modal="true" aria-label={t('wh.title')}>
+      <div className="place-modal is-wide" role="dialog" aria-modal="true" aria-label={t('wh.title', { wh })}>
         <div className="group-head">
           <div>
-            <h2>{t('wh.title')}</h2>
+            <span className="pk-step-badge">{t('wh.step1Badge')}</span>
+            <h2>{t('wh.title', { wh })}</h2>
+            <em className="pk-step-sub">{t('wh.step1Sub')}</em>
+          </div>
+          <div className="pk-whs" role="group" aria-label={t('wh.whPick')} title={t('wh.whPick')}>
+            {WAREHOUSES.map((code) => (
+              <button
+                key={code}
+                type="button"
+                className="pk-wh"
+                data-on={wh === code}
+                aria-pressed={wh === code}
+                onClick={() => setWh(code)}
+              >
+                {t('wh.whName', { wh: code })}
+              </button>
+            ))}
           </div>
           <button type="button" className="btn-icon" onClick={onClose} aria-label={t('wh.cancel')} title={t('wh.cancel')}>
             <X size={16} />
@@ -872,6 +1124,10 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
                     </div>
                     <span className="pk-po-mat">{row.mat_no}</span>
                     <span className="pk-po-name">{row.mat_name}</span>
+                    <span className="pk-po-qty">
+                      {t('wh.poQty')}: <b>{formatNumber(row.po_qty)}</b>
+                      {row.po_unit_no ? <i>{row.po_unit_no}</i> : null}
+                    </span>
                     {picked.length > 0 && (
                       <div className="pk-po-slot">
                         <span>{t('wh.slotFor')}</span>
@@ -935,66 +1191,99 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
                     )}
                     {picked.length > 0 && (() => {
                       const detail = details[index] ?? {};
-                      const unit = detail.unit ?? 'roll';
+                      const unit = detail.unit ?? defaultUnitFor(items[index]);
+                      const locs = locLists[index] ?? [];
+                      const poQty = Number(items[index].po_qty) || 0;
+                      const sum = splitSum(index, locs);
                       return (
                         <div className="pk-po-detail">
-                          <div className="pk-detail-row">
-                            <div className="pk-unit" role="group" aria-label={t('wh.unit')}>
-                              {UNITS.map((item) => (
-                                <button
-                                  type="button"
-                                  key={item}
-                                  data-on={unit === item}
-                                  aria-pressed={unit === item}
-                                  onClick={() => setDetail(index, { unit: item })}
-                                >
-                                  {t(item === 'roll' ? 'wh.unitRoll' : 'wh.unitBox')}
+                          {/* Khu 1: chia số lượng đặt của PO cho các ô — điền sẵn, sửa được */}
+                          {locs.length > 1 && (
+                            <div className="pk-split">
+                              <div className="pk-split-rows">
+                                {locs.map((loc) => (
+                                  <label className="pk-split-row" key={loc}>
+                                    <span className="pk-split-loc" title={loc}>{shortLoc(loc)}</span>
+                                    <input
+                                      value={slotQtyOf(index, loc)}
+                                      inputMode="decimal"
+                                      placeholder={t('wh.detailDash')}
+                                      aria-label={`${shortLoc(loc)} · ${t('wh.qty')}`}
+                                      onChange={(event) => setSlotQtyOf(index, loc, event.target.value)}
+                                    />
+                                  </label>
+                                ))}
+                              </div>
+                              {poQty > 0 && (
+                                <div className="pk-split-sum" data-bad={Math.abs(sum - poQty) > 0.001}>
+                                  {t('wh.splitSum', {
+                                    sum: formatNumber(sum),
+                                    total: formatNumber(poQty),
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          {/* Khu 2: ghi chú riêng của người dùng — không dùng để chia số lượng */}
+                          <div className="pk-notes">
+                            <div className="pk-detail-row">
+                              <div className="pk-unit" role="group" aria-label={t('wh.unit')}>
+                                {UNITS.map((item) => (
+                                  <button
+                                    type="button"
+                                    key={item}
+                                    data-on={unit === item}
+                                    aria-pressed={unit === item}
+                                    onClick={() => setDetail(index, { unit: item })}
+                                  >
+                                    {t(item === 'roll' ? 'wh.unitRoll' : 'wh.unitBox')}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="pk-amount">
+                                <button type="button" onClick={() => stepQty(index, -1)} aria-label="-">
+                                  <Minus size={11} />
                                 </button>
-                              ))}
-                            </div>
-                            <div className="pk-amount">
-                              <button type="button" onClick={() => stepQty(index, -1)} aria-label="-">
-                                <Minus size={11} />
-                              </button>
-                              <input
-                                value={qtyOf(index)}
-                                inputMode="numeric"
-                                placeholder={t('wh.detailDash')}
-                                aria-label={t('wh.qty')}
-                                onChange={(event) => setDetail(index, { qty: String(event.target.value).replace(/[^0-9].*$/s, '') })}
-                              />
-                              <button type="button" onClick={() => stepQty(index, 1)} aria-label="+">
-                                <Plus size={11} />
-                              </button>
-                            </div>
-                          </div>
-                          <div className="pk-colors">
-                            <span className="pk-detail-label">{t('wh.color')}</span>
-                            <div className="pk-color-list" role="group" aria-label={t('wh.color')}>
-                              {COLORS.map((item) => (
-                                <button
-                                  type="button"
-                                  key={item.key}
-                                  className="pk-color"
-                                  data-on={detail.color === item.key}
-                                  style={{ '--c': item.hex }}
-                                  title={t(`wh.colorName.${item.key}`)}
-                                  aria-label={t(`wh.colorName.${item.key}`)}
-                                  aria-pressed={detail.color === item.key}
-                                  onClick={() => setDetail(index, { color: detail.color === item.key ? '' : item.key })}
+                                <input
+                                  value={qtyOf(index)}
+                                  inputMode="numeric"
+                                  placeholder={t('wh.detailDash')}
+                                  aria-label={t('wh.qty')}
+                                  onChange={(event) => setDetail(index, { qty: String(event.target.value).replace(/[^0-9].*$/s, '') })}
                                 />
-                              ))}
+                                <button type="button" onClick={() => stepQty(index, 1)} aria-label="+">
+                                  <Plus size={11} />
+                                </button>
+                              </div>
                             </div>
+                            <div className="pk-colors">
+                              <span className="pk-detail-label">{t('wh.color')}</span>
+                              <div className="pk-color-list" role="group" aria-label={t('wh.color')}>
+                                {COLORS.map((item) => (
+                                  <button
+                                    type="button"
+                                    key={item.key}
+                                    className="pk-color"
+                                    data-on={detail.color === item.key}
+                                    style={{ '--c': item.hex }}
+                                    title={t(`wh.colorName.${item.key}`)}
+                                    aria-label={t(`wh.colorName.${item.key}`)}
+                                    aria-pressed={detail.color === item.key}
+                                    onClick={() => setDetail(index, { color: detail.color === item.key ? '' : item.key })}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                            <label className="pk-note">
+                              <span className="pk-detail-label">{t('wh.note')}</span>
+                              <input
+                                value={detail.note ?? ''}
+                                placeholder={t('wh.detailDash')}
+                                aria-label={t('wh.note')}
+                                onChange={(event) => setDetail(index, { note: event.target.value })}
+                              />
+                            </label>
                           </div>
-                          <label className="pk-note">
-                            <span className="pk-detail-label">{t('wh.note')}</span>
-                            <input
-                              value={detail.note ?? ''}
-                              placeholder={t('wh.detailDash')}
-                              aria-label={t('wh.note')}
-                              onChange={(event) => setDetail(index, { note: event.target.value })}
-                            />
-                          </label>
                         </div>
                       );
                     })()}
@@ -1031,18 +1320,10 @@ export default function ShelfPlaceModal({ items, onClose, onDone, onConfigureRac
             )}
             {!map && <div className="wh-empty">{t('wh.loading')}</div>}
             {map && (
-              <div className="wp-lanes" data-single={!(left.length && right.length)}>
-                {left.length > 0 && (
-                  <div className="wp-lane">
-                    <div className="wp-lane-list">{renderLane(left, 'left')}</div>
-                  </div>
-                )}
-                {left.length > 0 && right.length > 0 && <div className="wp-aisle" aria-hidden="true"><span /></div>}
-                {right.length > 0 && (
-                  <div className="wp-lane" data-side="right">
-                    <div className="wp-lane-list">{renderLane(right, 'right')}</div>
-                  </div>
-                )}
+              <div className="wp-lanes" data-wh={wh} data-single="true">
+                <div className="wp-lane">
+                  <div className="wp-lane-list">{renderLane(ordered)}</div>
+                </div>
               </div>
             )}
           </div>

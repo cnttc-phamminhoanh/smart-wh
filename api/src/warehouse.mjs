@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { useDatabase } from './config.mjs';
 import { currentDataMode } from './data-mode.mjs';
 import { query } from './db.mjs';
+import { inspectStates, inspectOf } from './inspection.mjs';
 
 /**
  * Kho F3 — sơ đồ kệ + hàng đang nằm trên từng ô kệ.
@@ -21,51 +22,69 @@ import { query } from './db.mjs';
  * Mỗi ô kệ là một mã, ví dụ `GIF3-A1-1-05` = kho F3, dãy A1, tầng 1, ô 5.
  */
 const here = path.dirname(fileURLToPath(import.meta.url));
-const LAYOUT_FILE = path.join(here, '..', 'data', 'warehouse-f3.json');
+const LAYOUT_FILES = {
+  F3: path.join(here, '..', 'data', 'warehouse-f3.json'),
+  F10: path.join(here, '..', 'data', 'warehouse-f10.json'),
+};
 const PLACE_FILE = path.join(here, '..', 'data', 'warehouse-placements.json');
 
+/** Kho mặc định khi client không nói rõ. */
 export const WAREHOUSE = 'F3';
-export const LOC_PATTERN = /^GIF3-[A-G]\d{1,2}-\d{1,2}-\d{1,3}$/;
+/** Các kho đang có sơ đồ. Thêm kho mới = thêm 1 file json + 1 dòng ở đây. */
+export const WAREHOUSES = Object.keys(LAYOUT_FILES);
+
+export const normalizeWarehouse = (raw) => {
+  const code = String(raw ?? '').trim().toUpperCase();
+  return WAREHOUSES.includes(code) ? code : WAREHOUSE;
+};
+
+export const LOC_PATTERN = /^GIF(?:3|10)-[A-G]\d{1,2}-\d{1,2}-\d{1,3}$/;
 const MAX_ENTRIES_PER_SLOT = 40;
 const MAX_KEYS_PER_CALL = 300;
 
-let layoutCache = { at: 0, data: null };
+const layoutCache = new Map();
 
-/** Sơ đồ kệ F3 (đọc lại khi file cấu hình đổi). */
-export const getLayout = () => {
-  const stat = fs.statSync(LAYOUT_FILE);
-  if (layoutCache.data && layoutCache.at === stat.mtimeMs) return layoutCache.data;
-  const data = JSON.parse(fs.readFileSync(LAYOUT_FILE, 'utf8'));
-  layoutCache = { at: stat.mtimeMs, data };
+/** Sơ đồ một kho (đọc lại khi file cấu hình đổi). */
+export const getLayout = (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
+  const file = LAYOUT_FILES[wh];
+  const stat = fs.statSync(file);
+  const cached = layoutCache.get(wh);
+  if (cached && cached.at === stat.mtimeMs) return cached.data;
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  layoutCache.set(wh, { at: stat.mtimeMs, data });
   return data;
 };
 
-/** Tập hợp mọi mã ô kệ hợp lệ, dùng để chặn mã bịa. */
-export const allLocCodes = () => {
-  if (codeCache) return codeCache;
-  const layout = getLayout();
+const codeCache = new Map();
+
+/** Tập hợp mọi mã ô kệ hợp lệ của một kho, dùng để chặn mã bịa. */
+export const allLocCodes = (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
+  if (codeCache.has(wh)) return codeCache.get(wh);
+  const layout = getLayout(wh);
   const codes = new Set();
   // Sơ đồ vẽ theo toạ độ (map.cells) là nguồn đúng: vài dãy khuyết ô so với số tầng × số ô.
   if (Array.isArray(layout?.map?.cells) && layout.map.cells.length) {
     layout.map.cells.forEach((cell) => {
       if (cell?.loc) codes.add(String(cell.loc).toUpperCase());
     });
-    codeCache = codes;
+    codeCache.set(wh, codes);
     return codes;
   }
+  const prefix = layout.codePrefix || (wh === 'F10' ? 'GIF10' : 'GIF3');
   layout.zones.forEach((zone) => {
     zone.racks.forEach((rack) => {
       for (let layer = 1; layer <= rack.layers; layer += 1) {
         for (let slot = 1; slot <= rack.slots; slot += 1) {
-          codes.add(`GIF3-${rack.code}-${layer}-${slot}`);
+          codes.add(`${prefix}-${rack.code}-${layer}-${slot}`);
         }
       }
     });
   });
-  codeCache = codes;
+  codeCache.set(wh, codes);
   return codes;
 };
-let codeCache = null;
 
 /* --------------------------- Lưu bằng SQL Server --------------------------- */
 
@@ -169,6 +188,12 @@ const rowToEntry = (row) => ({
   mat_name: row.mat_name ?? '',
   qty: row.qty === null || row.qty === undefined ? null : Number(row.qty),
   unit: row.unit ?? '',
+  /* Số lượng đặt của cả PO — getWarehouse gắn thêm sau khi tra đơn mua. */
+  po_qty: null,
+  po_unit: '',
+  /* Trạng thái kiểm hàng bên ERP — getWarehouse gắn thêm sau khi tra đơn tạm nhập T8. */
+  inspect_state: null,
+  inspect_at: null,
   rolls: row.roll_qty === null || row.roll_qty === undefined ? null : Number(row.roll_qty),
   boxes: row.box_qty === null || row.box_qty === undefined ? null : Number(row.box_qty),
   color: row.color ?? '',
@@ -178,14 +203,15 @@ const rowToEntry = (row) => ({
   by: row.placed_by ?? '',
 });
 
-const sqlSlots = async () => {
+const sqlSlots = async (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
   const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date)';
   const detail = (await detailColsReady()) ? `, ${DETAIL_COLS}` : '';
   const rows = await query(`
     SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${detail}
     FROM swh.wh_placements
     WHERE warehouse = @w
-    ORDER BY loc, placed_at DESC`, { w: WAREHOUSE });
+    ORDER BY loc, placed_at DESC`, { w: wh });
   const slots = {};
   rows.forEach((row) => {
     if (!slots[row.loc]) slots[row.loc] = [];
@@ -194,49 +220,63 @@ const sqlSlots = async () => {
   return slots;
 };
 
-const sqlFill = async () => {
+const sqlFill = async (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
   const rows = await query(
     'SELECT loc, pct FROM swh.wh_slot_fill WHERE warehouse = @w AND pct > 0',
-    { w: WAREHOUSE },
+    { w: wh },
   );
   return Object.fromEntries(rows.map((row) => [row.loc, Number(row.pct)]));
 };
 
 /** Bỏ mức đầy của những ô không còn hàng (tránh hiện "ô đầy" mà trống). */
-const sqlDropEmptyFill = () => query(`
+const sqlDropEmptyFill = (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
+  return query(`
   DELETE f FROM swh.wh_slot_fill f
   WHERE f.warehouse = @w
     AND NOT EXISTS (
       SELECT 1 FROM swh.wh_placements p
-      WHERE p.warehouse = f.warehouse AND p.loc = f.loc)`, { w: WAREHOUSE });
+      WHERE p.warehouse = f.warehouse AND p.loc = f.loc)`, { w: wh });
+};
 
 /* ------------------------------ Lưu bằng file ------------------------------ */
 
 /**
- * Đọc file dự phòng: `{ F3: { <mã ô>: [hàng…] }, fill: { F3: { <mã ô>: phần trăm } } }`.
+ * Đọc file dự phòng: `{ F3: { <mã ô>: [hàng…] }, F10: {…}, fill: { F3: {…}, F10: {…} } }`.
  */
-const readStore = () => {
+const readStore = (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
   try {
     const parsed = JSON.parse(fs.readFileSync(PLACE_FILE, 'utf8'));
     const store = parsed && typeof parsed === 'object' ? parsed : {};
-    const f3 = store[WAREHOUSE];
+    const bins = store[wh];
     const fillAll = store.fill && typeof store.fill === 'object' ? store.fill : {};
-    const fill = fillAll[WAREHOUSE] && typeof fillAll[WAREHOUSE] === 'object' ? fillAll[WAREHOUSE] : {};
+    const fill = fillAll[wh] && typeof fillAll[wh] === 'object' ? fillAll[wh] : {};
     return {
-      f3: f3 && typeof f3 === 'object' && !Array.isArray(f3) ? f3 : {},
+      slots: bins && typeof bins === 'object' && !Array.isArray(bins) ? bins : {},
       fill,
     };
   } catch {
-    return { f3: {}, fill: {} };
+    return { slots: {}, fill: {} };
   }
 };
 
-const writeStore = ({ f3, fill }) => {
+const writeStore = (rawWh, slots, fill) => {
+  const wh = normalizeWarehouse(rawWh);
   fs.mkdirSync(path.dirname(PLACE_FILE), { recursive: true });
   const tmp = `${PLACE_FILE}.tmp`;
+  let store = {};
+  try {
+    store = JSON.parse(fs.readFileSync(PLACE_FILE, 'utf8')) ?? {};
+  } catch {
+    store = {};
+  }
+  const fillAll = store.fill && typeof store.fill === 'object' ? store.fill : {};
   const payload = {
-    [WAREHOUSE]: f3 ?? {},
-    fill: { [WAREHOUSE]: fill ?? {} },
+    ...store,
+    [wh]: slots ?? {},
+    fill: { ...fillAll, [wh]: fill ?? {} },
     updatedAt: new Date().toISOString(),
   };
   fs.writeFileSync(tmp, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
@@ -254,10 +294,11 @@ const asQty = (value) => {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : null;
 };
 
-const assertLoc = (rawLoc) => {
+const assertLoc = (rawWh, rawLoc) => {
+  const wh = normalizeWarehouse(rawWh);
   const code = cleanText(rawLoc, 40).toUpperCase();
-  if (!allLocCodes().has(code)) {
-    const error = new Error('Mã ô kệ không có trong sơ đồ kho F3');
+  if (!allLocCodes(wh).has(code)) {
+    const error = new Error(`Mã ô kệ không có trong sơ đồ kho ${wh}`);
     error.code = 'BAD_LOCATION';
     throw error;
   }
@@ -293,20 +334,80 @@ const sanitizeEntry = (raw, username, placedOn = '') => {
   };
 };
 
-/** Toàn bộ hàng đang nằm trên kệ, kèm thống kê nhanh cho đầu trang. */
-export const getWarehouse = async () => {
-  const layout = getLayout();
+/**
+ * Số lượng đặt của từng PO (lấy từ đơn mua pur_order2) để người xem biết
+ * "ô này đang giữ 285 PCS của một PO đặt 6.030 PCS".
+ * Lỗi truy vấn thì bỏ qua, sơ đồ vẫn mở bình thường.
+ */
+const sqlPoQty = async (list) => {
+  const nos = [...new Set(list.map((entry) => String(entry.po_no ?? '').trim()).filter(Boolean))];
+  if (!nos.length) return new Map();
+  const rows = await query(`
+    SELECT o.sheet_no AS po_no, o.sheet_id AS po_id, o.sheet_qty AS qty, o.unit_no AS unit
+    FROM pur_order2 o WITH (NOLOCK)
+    WHERE o.sheet_no IN (SELECT value FROM OPENJSON(@nos))`,
+  { nos: JSON.stringify(nos.slice(0, 400)) });
+  const out = new Map();
+  rows.forEach((row) => {
+    const no = String(row.po_no ?? '').trim();
+    if (!no || row.qty === null || row.qty === undefined) return;
+    const hit = { qty: Number(row.qty), unit: row.unit ?? '' };
+    out.set(`${no}|${row.po_id ?? ''}`, hit);
+    /* Dòng cũ có thể thiếu po_id: vẫn tra được theo số PO. */
+    if (!out.has(`${no}|*`)) out.set(`${no}|*`, hit);
+  });
+  return out;
+};
+
+/** Gắn số lượng đặt của PO vào từng dòng hàng trong ô. */
+const attachPoQty = async (slots) => {
+  const list = Object.values(slots).flat();
+  if (!list.length) return;
+  let byPo;
+  try {
+    byPo = await sqlPoQty(list);
+  } catch {
+    return;
+  }
+  if (!byPo.size) return;
+  list.forEach((entry) => {
+    const hit = byPo.get(`${entry.po_no}|${entry.po_id ?? ''}`) ?? byPo.get(`${entry.po_no}|*`);
+    if (!hit) return;
+    entry.po_qty = hit.qty;
+    entry.po_unit = hit.unit || entry.unit || '';
+  });
+};
+
+/** Gắn trạng thái kiểm hàng (đơn tạm nhập T8) vào từng dòng hàng trong ô. */
+const attachInspect = async (slots) => {
+  const list = Object.values(slots).flat();
+  if (!list.length) return;
+  const states = await inspectStates(list);
+  if (!states) return;
+  list.forEach((entry) => {
+    const hit = inspectOf(states, entry);
+    entry.inspect_state = hit.state;
+    entry.inspect_at = hit.at ?? null;
+  });
+};
+
+/** Toàn bộ hàng đang nằm trên kệ của một kho, kèm thống kê nhanh cho đầu trang. */
+export const getWarehouse = async (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
+  const layout = getLayout(wh);
   const useSql = await tablesReady();
 
   let slots;
   let fill;
   if (useSql) {
-    slots = await sqlSlots();
-    fill = await sqlFill();
+    slots = await sqlSlots(wh);
+    fill = await sqlFill(wh);
+    await attachPoQty(slots);
+    await attachInspect(slots);
   } else {
-    const store = readStore();
+    const store = readStore(wh);
     slots = {};
-    Object.entries(store.f3).forEach(([loc, list]) => {
+    Object.entries(store.slots).forEach(([loc, list]) => {
       if (Array.isArray(list) && list.length) slots[loc] = list;
     });
     fill = store.fill;
@@ -324,6 +425,7 @@ export const getWarehouse = async () => {
     : layout.slots;
 
   return {
+    warehouse: wh,
     layout,
     slots,
     // Bật được ô "ngày lên kệ" chưa: bản SQL cần chạy sql/setup/14-placement-date.sql trước.
@@ -340,8 +442,9 @@ export const getWarehouse = async () => {
 };
 
 /** Đặt mức độ đầy (%) cho một ô kệ. 0 = xoá đánh dấu. */
-export const setSlotFill = async (rawLoc, rawPct, username = '') => {
-  const code = assertLoc(rawLoc);
+export const setSlotFill = async (rawWh, rawLoc, rawPct, username = '') => {
+  const wh = normalizeWarehouse(rawWh);
+  const code = assertLoc(wh, rawLoc);
   const pct = Math.round(Number(rawPct));
   if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
     const error = new Error('Phần trăm phải trong khoảng 0–100');
@@ -352,28 +455,29 @@ export const setSlotFill = async (rawLoc, rawPct, username = '') => {
   if (await tablesReady()) {
     await query(
       'DELETE FROM swh.wh_slot_fill WHERE warehouse = @w AND loc = @loc',
-      { w: WAREHOUSE, loc: code },
+      { w: wh, loc: code },
     );
     if (pct > 0) {
       await query(`
         INSERT INTO swh.wh_slot_fill (warehouse, loc, pct, updated_by, updated_at)
         VALUES (@w, @loc, @pct, @by, sysutcdatetime())`,
-      { w: WAREHOUSE, loc: code, pct, by: cleanText(username, 60) });
+      { w: wh, loc: code, pct, by: cleanText(username, 60) });
     }
   } else {
-    const store = readStore();
+    const store = readStore(wh);
     const fill = { ...store.fill };
     if (pct > 0) fill[code] = pct;
     else delete fill[code];
-    writeStore({ f3: store.f3, fill });
+    writeStore(wh, store.slots, fill);
   }
 
   return { loc: code, pct: pct > 0 ? pct : 0 };
 };
 
 /** Xếp một nhóm PO vào một ô kệ. Trả về ô kệ sau khi xếp. */
-export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn = '') => {
-  const code = assertLoc(rawLoc);
+export const placeEntries = async (rawWh, rawLoc, rawEntries, username = '', placedOn = '') => {
+  const wh = normalizeWarehouse(rawWh);
+  const code = assertLoc(wh, rawLoc);
   const on = normalizeDay(placedOn);
   const incoming = (Array.isArray(rawEntries) ? rawEntries : [])
     .slice(0, MAX_KEYS_PER_CALL)
@@ -389,7 +493,7 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
     const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date)';
     const before = await query(
       'SELECT entry_key FROM swh.wh_placements WHERE warehouse = @w AND loc = @loc',
-      { w: WAREHOUSE, loc: code },
+      { w: wh, loc: code },
     );
     const known = new Set(before.map((row) => row.entry_key));
     const added = incoming.filter((entry) => !known.has(entry.key)).length;
@@ -402,7 +506,7 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
       DELETE FROM swh.wh_placements
       WHERE warehouse = @w AND loc = @loc
         AND entry_key IN (SELECT value FROM OPENJSON(@keys))`,
-    { w: WAREHOUSE, loc: code, keys: keysJson });
+    { w: wh, loc: code, keys: keysJson });
 
     const hasDate = await dateColReady();
     const hasDetail = await detailColsReady();
@@ -430,7 +534,7 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
         unit      varchar(20)  '$.unit',
         placed_on date         '$.on'${detailJson}
       ) j`,
-      { w: WAREHOUSE, loc: code, rows: rowsJson, by: cleanText(username, 60) });
+      { w: wh, loc: code, rows: rowsJson, by: cleanText(username, 60) });
     } catch (error) {
       /* 2601/2627 = trùng khoá: chỉ mục ux_wh_placements_key vẫn còn, mỗi PO chỉ 1 ô. */
       if (error?.number === 2601 || error?.number === 2627) {
@@ -453,13 +557,13 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
       DELETE p FROM swh.wh_placements p
       INNER JOIN extra e
         ON e.warehouse = p.warehouse AND e.loc = p.loc AND e.entry_key = p.entry_key`,
-    { w: WAREHOUSE, loc: code, max: MAX_ENTRIES_PER_SLOT });
+    { w: wh, loc: code, max: MAX_ENTRIES_PER_SLOT });
 
     const rows = await query(`
       SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${hasDetail ? `, ${DETAIL_COLS}` : ''}
       FROM swh.wh_placements
       WHERE warehouse = @w AND loc = @loc
-      ORDER BY placed_at DESC`, { w: WAREHOUSE, loc: code });
+      ORDER BY placed_at DESC`, { w: wh, loc: code });
     return {
       loc: code,
       items: rows.map(rowToEntry),
@@ -468,13 +572,14 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
     };
   }
 
-  const store = readStore();
-  const current = Array.isArray(store.f3[code]) ? store.f3[code] : [];
+  const store = readStore(wh);
+  const slots = store.slots;
+  const current = Array.isArray(slots[code]) ? slots[code] : [];
   const known = new Set(current.map((entry) => entry.key));
   const added = incoming.filter((entry) => !known.has(entry.key));
   const next = [...added, ...current].slice(0, MAX_ENTRIES_PER_SLOT);
-  store.f3[code] = next;
-  writeStore(store);
+  slots[code] = next;
+  writeStore(wh, slots, store.fill);
   return { loc: code, items: next, added: added.length, skipped: incoming.length - added.length };
 };
 
@@ -484,7 +589,8 @@ export const placeEntries = async (rawLoc, rawEntries, username = '', placedOn =
  * - Không có `loc`: bỏ ở mọi ô (dùng khi bấm "Bỏ khỏi kệ" trên danh sách PO
  *   mà không biết hàng đang nằm ở ô nào).
  */
-export const removeEntries = async (rawLoc, rawKeys) => {
+export const removeEntries = async (rawWh, rawLoc, rawKeys) => {
+  const wh = normalizeWarehouse(rawWh);
   const code = cleanText(rawLoc, 40).toUpperCase();
   const keys = asKeys(rawKeys);
   if (!keys.length) return { loc: code, items: [], removed: 0 };
@@ -497,7 +603,7 @@ export const removeEntries = async (rawLoc, rawKeys) => {
         AND (@loc = '' OR loc = @loc)
         AND entry_key IN (SELECT value FROM OPENJSON(@keys));
       SELECT @@ROWCOUNT AS removed;`,
-    { w: WAREHOUSE, loc: code, keys: keysJson });
+    { w: wh, loc: code, keys: keysJson });
     const removed = Number(result?.[0]?.removed ?? 0);
 
     await sqlDropEmptyFill();
@@ -510,14 +616,14 @@ export const removeEntries = async (rawLoc, rawKeys) => {
         SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${detail}
         FROM swh.wh_placements
         WHERE warehouse = @w AND loc = @loc
-        ORDER BY placed_at DESC`, { w: WAREHOUSE, loc: code });
+        ORDER BY placed_at DESC`, { w: wh, loc: code });
       items = rows.map(rowToEntry);
     }
     return { loc: code, items, removed };
   }
 
-  const store = readStore();
-  const slots = store.f3;
+  const store = readStore(wh);
+  const slots = store.slots;
 
   if (!code) {
     let removed = 0;
@@ -531,7 +637,7 @@ export const removeEntries = async (rawLoc, rawKeys) => {
         delete store.fill[slotCode];
       }
     });
-    if (removed) writeStore(store);
+    if (removed) writeStore(wh, slots, store.fill);
     return { loc: '', items: [], removed };
   }
 
@@ -544,14 +650,15 @@ export const removeEntries = async (rawLoc, rawKeys) => {
     // Ô hết hàng thì mức đầy cũng về 0 cho khỏi hiểu nhầm.
     delete store.fill[code];
   }
-  if (removed) writeStore(store);
+  if (removed) writeStore(wh, slots, store.fill);
   return { loc: code, items: next, removed };
 };
 
 /** Vị trí kệ của từng PO, dùng để hiện cạnh số PO trong bảng. */
 /* key -> danh sách mọi ô kệ mà PO đang nằm (một PO có thể chia nhiều ô),
    sắp theo lần lên kệ sớm nhất. Dùng cho popup chi tiết PO. */
-export const placementsByKey = async () => {
+export const placementsByKey = async (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
   const map = new Map();
 
   if (await tablesReady()) {
@@ -559,7 +666,7 @@ export const placementsByKey = async () => {
     const rows = await query(
       `SELECT loc, entry_key, placed_at, placed_by, ${onCol}
          FROM swh.wh_placements WHERE warehouse = @w ORDER BY placed_at ASC`,
-      { w: WAREHOUSE },
+      { w: wh },
     );
     rows.forEach((row) => {
       if (!row.entry_key) return;
@@ -574,8 +681,8 @@ export const placementsByKey = async () => {
     return map;
   }
 
-  const { f3 } = readStore();
-  Object.entries(f3).forEach(([loc, list]) => {
+  const { slots: bins } = readStore(wh);
+  Object.entries(bins).forEach(([loc, list]) => {
     if (!Array.isArray(list)) return;
     list.forEach((entry) => {
       if (!entry?.key) return;
@@ -594,8 +701,9 @@ export const placementsByKey = async () => {
  * không được ghi (đổi máy, deploy lại, hoặc lên kệ bằng tài khoản khác) là kệ hiện trống
  * dù hàng vẫn nằm trên kệ trong bảng thật. Nay lấy bảng thật làm gốc.
  */
-export const placementsOfUser = async (username) => {
+export const placementsOfUser = async (username, rawWh) => {
   const who = cleanText(username, 60);
+  const wh = normalizeWarehouse(rawWh);
   const map = new Map();
   if (!who) return map;
 
@@ -607,7 +715,7 @@ export const placementsOfUser = async (username) => {
              ${onCol} AS placed_on, placed_by${detail}
       FROM swh.wh_placements
       WHERE warehouse = @w AND placed_by = @by
-      ORDER BY placed_at ASC`, { w: WAREHOUSE, by: who });
+      ORDER BY placed_at ASC`, { w: wh, by: who });
     rows.forEach((row) => {
       if (!row.entry_key || map.has(row.entry_key)) return;
       const entry = rowToEntry(row);
@@ -616,8 +724,8 @@ export const placementsOfUser = async (username) => {
     return map;
   }
 
-  const { f3 } = readStore();
-  Object.entries(f3).forEach(([loc, list]) => {
+  const { slots: bins } = readStore(wh);
+  Object.entries(bins).forEach(([loc, list]) => {
     if (!Array.isArray(list)) return;
     list.forEach((entry) => {
       if (!entry?.key || map.has(entry.key)) return;
@@ -628,16 +736,38 @@ export const placementsOfUser = async (username) => {
   return map;
 };
 
-export const locMapByKey = async () => {
+/**
+ * Bỏ khỏi "kệ của tôi": xoá đúng những dòng mình đã xếp (placed_by = mình) ở mọi kho.
+ * Chỉ dùng khi người dùng bấm "Bỏ khỏi kệ" trong danh sách PO.
+ */
+export const removeOwnPlacements = async (username, rawKeys) => {
+  const who = cleanText(username, 60);
+  const keys = (Array.isArray(rawKeys) ? rawKeys : [])
+    .map((key) => cleanText(key, 200))
+    .filter(Boolean)
+    .slice(0, MAX_KEYS_PER_CALL);
+  if (!who || !keys.length) return 0;
+  if (!(await tablesReady())) return 0;
+
+  const rows = await query(`
+    DELETE FROM swh.wh_placements
+    OUTPUT deleted.entry_key
+    WHERE placed_by = @by AND entry_key IN (SELECT value FROM OPENJSON(@keys))`,
+  { by: who, keys: JSON.stringify(keys) });
+  return rows.length;
+};
+
+export const locMapByKey = async (rawWh) => {
   /* key -> { loc, on }: cho danh sach PO biet ca o ke lan ngay len ke thuc te,
      khong phai mo so do kho roi bam vao tung o moi xem duoc ngay. */
+  const wh = normalizeWarehouse(rawWh);
   const map = new Map();
 
   if (await tablesReady()) {
     const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date) AS placed_on';
     const rows = await query(
       `SELECT loc, entry_key, placed_at, ${onCol} FROM swh.wh_placements WHERE warehouse = @w ORDER BY placed_at ASC`,
-      { w: WAREHOUSE },
+      { w: wh },
     );
     rows.forEach((row) => {
       if (!row.entry_key || map.has(row.entry_key)) return;
@@ -646,8 +776,8 @@ export const locMapByKey = async () => {
     return map;
   }
 
-  const { f3 } = readStore();
-  Object.entries(f3).forEach(([loc, list]) => {
+  const { slots: bins } = readStore(wh);
+  Object.entries(bins).forEach(([loc, list]) => {
     if (!Array.isArray(list)) return;
     list.forEach((entry) => {
       if (!entry?.key || map.has(entry.key)) return;

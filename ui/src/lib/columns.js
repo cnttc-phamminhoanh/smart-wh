@@ -14,7 +14,7 @@ export const PO_COLUMNS = [
   { key: 'mat_type', labelKey: 'col.itemType', hintKey: 'hint.itemType', tier: 'core', className: 'col-type' },
   { key: 'status_po', labelKey: 'col.status', hintKey: 'hint.status', tier: 'core', className: 'col-status', sortable: true },
   { key: 'po_qty', labelKey: 'col.qty', hintKey: 'hint.qty', tier: 'core', className: 'col-qty', align: 'right', sortable: true },
-  { key: 'temp_rcv_qty', labelKey: 'col.tempRcvQty', hintKey: 'hint.tempRcvQty', tier: 'medium', className: 'col-num-s', align: 'right', sortable: true },
+  { key: 'temp_rcv_qty', labelKey: 'col.tempRcvQty', hintKey: 'hint.tempRcvQty', tier: 'medium', className: 'col-num-s col-temp-qty', align: 'right', sortable: true },
   { key: 'temp_foc_qty', labelKey: 'col.focQty', hintKey: 'hint.focQty', tier: 'medium', className: 'col-num-xs', align: 'right' },
   { key: 'temp_rcv_usd', labelKey: 'col.tempRcvUsdShort', hintKey: 'hint.tempRcvUsd', tier: 'wide', className: 'col-usd', align: 'right', sortable: true },
   { key: 'temp_rcv_date', labelKey: 'col.tempRcvDate', hintKey: 'hint.tempRcvDate', tier: 'medium', className: 'col-date', align: 'right', sortable: true },

@@ -1,14 +1,20 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Layers, Lock, Plus, Search, SlidersHorizontal, X } from 'lucide-react';
 
 import { api } from '../api.js';
 import { useI18n } from '../lib/i18n.jsx';
-import { warehouseLabel } from '../lib/warehouse.js';
+import { warehouseLabel, WAREHOUSES } from '../lib/warehouse.js';
 
 /**
  * Một chỗ duy nhất cho 2 cấu hình của tài khoản: nhóm mã NPL và dãy kệ phụ trách.
  * Mỗi tab giữ thay đổi riêng; bấm Lưu chỉ gửi tab nào có thay đổi, tránh ghi đè nhầm.
  */
+/**
+ * Nhớ sơ đồ + danh sách dãy kệ đã tải của từng kho trong phiên làm việc:
+ * đổi tab F3/F10 qua lại là hiện ngay, vẫn tải lại ngầm để không bị cũ.
+ */
+const WH_CACHE = new Map();
+
 export default function SettingsModal({
   tab: initialTab = 'groups',
   groups: currentGroups,
@@ -29,8 +35,15 @@ export default function SettingsModal({
 
   // --- Dãy kệ ---
   const [f3, setF3] = useState(null);
+  /** Dãy kệ đang cấu hình cho kho nào (mỗi kho giữ danh sách riêng). */
+  const [rackWh, setRackWh] = useState('F3');
   const [rackSel, setRackSel] = useState(() => [...currentRacks]);
-  const [rackDirty, setRackDirty] = useState(false);
+  /**
+   * Bản nháp riêng cho TỪNG kho: tick ở F3 rồi sang F10 tick tiếp thì cả hai đều còn,
+   * bấm Lưu là lưu cả hai. Trước đây đổi kho là mất phần vừa tick của kho trước.
+   */
+  const draftsRef = useRef({});
+  const [draftWhs, setDraftWhs] = useState([]);
   /** Dãy kệ người khác đã phụ trách: code → tên người giữ. */
   const [taken, setTaken] = useState(() => new Map());
 
@@ -58,20 +71,57 @@ export default function SettingsModal({
 
   useEffect(() => {
     const controller = new AbortController();
-    api.warehouseF3(controller.signal)
-      .then((result) => setF3(result))
+    /* Đổi kho thì nạp lại sơ đồ, danh sách dãy kệ mình đang giữ và dãy người khác đang giữ. */
+    const cached = WH_CACHE.get(rackWh);
+    if (cached?.layout) {
+      // Đã tải kho này rồi: hiện ngay, rồi cập nhật ngầm bên dưới.
+      setF3(cached.layout);
+      setTaken(cached.taken ?? new Map());
+    } else {
+      setF3(null);
+    }
+    // Đang có tick chưa lưu của kho này thì giữ nguyên, không lấy bản trên máy chủ đè lên.
+    setRackSel(draftsRef.current[rackWh] ?? cached?.racks ?? []);
+    api.warehouse(rackWh, controller.signal)
+      .then((result) => {
+        /* Bấm sang kho khác trong lúc chờ: kết quả cũ về muộn thì bỏ, không ghi đè kho mới. */
+        if (controller.signal.aborted) return;
+        const entry = WH_CACHE.get(rackWh) ?? {};
+        WH_CACHE.set(rackWh, { ...entry, layout: result });
+        setF3(result);
+      })
       .catch((err) => {
         if (err.name !== 'AbortError') setError(err.message);
       });
-    api.myRacks(controller.signal)
+    api.myRacks(rackWh, controller.signal)
       .then((result) => {
+        if (controller.signal.aborted) return;
         const map = new Map();
         (result.taken ?? []).forEach((item) => map.set(item.code, item.by));
+        const entry = WH_CACHE.get(rackWh) ?? {};
+        WH_CACHE.set(rackWh, { ...entry, racks: result.racks ?? [], taken: map });
         setTaken(map);
+        setRackSel(draftsRef.current[rackWh] ?? (result.racks ?? []));
       })
       .catch(() => setTaken(new Map()));
     return () => controller.abort();
-  }, []);
+  }, [rackWh]);
+
+  /** Tải sẵn kho còn lại để lần đầu bấm sang tab kia cũng không phải chờ. */
+  useEffect(() => {
+    if (!f3) return;
+    WAREHOUSES
+      .filter((code) => code !== rackWh && !WH_CACHE.get(code)?.layout)
+      .forEach((code) => {
+        Promise.all([api.warehouse(code), api.myRacks(code)])
+          .then(([layout, mine]) => {
+            const map = new Map();
+            (mine.taken ?? []).forEach((item) => map.set(item.code, item.by));
+            WH_CACHE.set(code, { layout, racks: mine.racks ?? [], taken: map });
+          })
+          .catch(() => {});
+      });
+  }, [f3, rackWh]);
 
   useEffect(() => {
     const onKey = (event) => {
@@ -115,14 +165,20 @@ export default function SettingsModal({
       : [...list, code]));
   };
 
-  const toggleRack = (code) => {
-    setRackDirty(true);
-    setRackSel((list) => (list.includes(code)
-      ? list.filter((item) => item !== code)
-      : [...list, code]));
+  /** Ghi bản nháp của kho đang xem — mỗi kho giữ riêng nên đổi tab không mất. */
+  const editRacks = (next) => {
+    setRackSel(next);
+    draftsRef.current = { ...draftsRef.current, [rackWh]: next };
+    setDraftWhs(Object.keys(draftsRef.current).sort());
   };
 
-  const dirty = groupDirty || rackDirty;
+  const toggleRack = (code) => {
+    editRacks(rackSel.includes(code)
+      ? rackSel.filter((item) => item !== code)
+      : [...rackSel, code]);
+  };
+
+  const dirty = groupDirty || draftWhs.length > 0;
 
   const submit = async () => {
     if (!dirty) {
@@ -136,9 +192,17 @@ export default function SettingsModal({
         const result = await api.saveMyGroups(groupSel);
         onSaveGroups(result.groups ?? []);
       }
-      if (rackDirty) {
-        const result = await api.saveMyRacks(rackSel);
-        onSaveRacks(result.racks ?? []);
+      // Lưu mọi kho đang có tick chưa lưu, rồi mới báo ra ngoài một lượt.
+      const saved = [];
+      for (const code of draftWhs) {
+        const result = await api.saveMyRacks(draftsRef.current[code] ?? [], code);
+        WH_CACHE.set(code, { ...(WH_CACHE.get(code) ?? {}), racks: result.racks ?? [] });
+        saved.push({ wh: code, racks: result.racks ?? [] });
+      }
+      if (saved.length) {
+        draftsRef.current = {};
+        setDraftWhs([]);
+        saved.forEach((item) => onSaveRacks(item.racks, item.wh));
       }
       onClose();
     } catch (err) {
@@ -230,6 +294,23 @@ export default function SettingsModal({
 
         {!isGroups && (
           <div className="rack-scroll">
+            <div className="rack-whs" role="group" aria-label={t('wh.whPick')}>
+              <span>{t('wh.whPick')}</span>
+              <div className="pk-whs">
+                {WAREHOUSES.map((code) => (
+                  <button
+                    key={code}
+                    type="button"
+                    className="pk-wh"
+                    data-on={rackWh === code}
+                    aria-pressed={rackWh === code}
+                    onClick={() => setRackWh(code)}
+                  >
+                    {t('wh.whName', { wh: code })}
+                  </button>
+                ))}
+              </div>
+            </div>
             {!f3 && !error && <div className="group-empty">{t('wh.loading')}</div>}
             {taken.size > 0 && <div className="rack-note">{t('racks.takenHint')}</div>}
             {rackGroups.map((group) => {
@@ -247,10 +328,9 @@ export default function SettingsModal({
                     className="rack-group-all"
                     onClick={() => {
                       if (pickable.length === 0) return;
-                      setRackDirty(true);
-                      setRackSel((list) => (allOn
-                        ? list.filter((code) => !pickable.includes(code))
-                        : [...list, ...pickable.filter((code) => !list.includes(code))]));
+                      editRacks(allOn
+                        ? rackSel.filter((code) => !pickable.includes(code))
+                        : [...rackSel, ...pickable.filter((code) => !rackSel.includes(code))]);
                     }}
                     disabled={pickable.length === 0}
                   >
@@ -325,8 +405,7 @@ export default function SettingsModal({
                 setGroupDirty(true);
                 setGroupSel([]);
               } else {
-                setRackDirty(true);
-                setRackSel([]);
+                editRacks([]);
               }
             }}
             disabled={picked.length === 0 || saving}

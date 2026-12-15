@@ -20,6 +20,15 @@ export const warehouseLabel = (item, lang) => {
 export const materialsText = (rack, lang) =>
   (rack?.materials ?? []).map((item) => warehouseLabel(item, lang)).join(' · ');
 
+/** Các kho đang có sơ đồ. Thêm kho mới thì thêm mã ở đây và tạo file dữ liệu bên máy chủ. */
+export const WAREHOUSES = ['F3', 'F10'];
+
+/** Mã kho (F3, F10) của một mã ô kệ: GIF10-A1-1-1 → F10, GIF3-B1-1-1 → F3. */
+export const warehouseOfLoc = (loc) => {
+  const match = /^GIF(3|10)-/i.exec(String(loc ?? ''));
+  return match ? `F${match[1]}` : '';
+};
+
 /** Bảng màu hay dùng khi xếp hàng lên kệ — chỉ lưu mã màu, hiển thị đổi theo ngôn ngữ. */
 export const SLOT_COLORS = [
   { key: 'white', hex: '#ffffff' },

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api } from './api.js';
 import { shelfKeyOf } from './lib/shelf.js';
+import { WAREHOUSES, warehouseOfLoc } from './lib/warehouse.js';
 import { useI18n } from './lib/i18n.jsx';
 import useAutoRefresh from './lib/useAutoRefresh.js';
 import AppHeader from './components/AppHeader.jsx';
@@ -15,6 +16,7 @@ import ShelfPlaceModal from './components/ShelfPlaceModal.jsx';
 import WarehousePage from './components/WarehousePage.jsx';
 import DashboardPage from './components/DashboardPage.jsx';
 import UsersPage from './components/UsersPage.jsx';
+import IssuePage from './components/IssuePage.jsx';
 
 export default function PoListPage({ user, mode, onModeChange, onLogout }) {
   const { t, setPrimaryLang } = useI18n();
@@ -43,6 +45,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
   const [detail, setDetail] = useState(null);
   const [forceAll, setForceAll] = useState(false);
   const [reloadToken, setReloadToken] = useState(0);
+  const [issueCount, setIssueCount] = useState(0);
   /* Lần làm mới ngầm riêng của bảng PO: không kéo theo trang kho / dashboard đang ẩn */
   const [softToken, setSoftToken] = useState(0);
   const requestId = useRef(0);
@@ -112,6 +115,22 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     const timer = setTimeout(() => setNotice(''), 3000);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  // Số phiếu phát liệu chưa duyệt: hiện trên tab, làm mới mỗi phút.
+  useEffect(() => {
+    const controller = new AbortController();
+    const tick = () => {
+      api.issuesSummary(controller.signal)
+        .then((result) => setIssueCount(result?.new ?? 0))
+        .catch(() => null);
+    };
+    tick();
+    const timer = setInterval(tick, 60000);
+    return () => {
+      controller.abort();
+      clearInterval(timer);
+    };
+  }, [reloadToken, view]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -184,8 +203,9 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     setReloadToken((value) => value + 1);
   };
 
-  const saveRacks = (next) => {
-    setMyRacks(next);
+  /** `wh` = kho vừa lưu dãy kệ (mỗi kho giữ danh sách riêng). */
+  const saveRacks = (next, wh = 'F3') => {
+    if (wh === 'F3') setMyRacks(next);
     setSettings(null);
   };
 
@@ -241,14 +261,25 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
 
   const clearSelection = useCallback(() => setSelected(new Map()), []);
 
+  /* Giữ nguyên tham chiếu các hàm điều hướng: trang kho / dashboard nằm sẵn trong DOM và
+     được bọc memo, nhờ vậy đổi bộ lọc PO không kéo theo vẽ lại sơ đồ kho, biểu đồ. */
+  const showWarehouse = useCallback(() => setView('wh'), []);
+  const showList = useCallback(() => setView('list'), []);
+  const showDashboard = useCallback(() => setView('db'), []);
+  const showIssues = useCallback(() => setView('issue'), []);
+  const warehouseChanged = useCallback(() => setReloadToken((value) => value + 1), []);
+
   const toggleShelfMode = useCallback(() => {
     setSelected(new Map());
-    setApplied((current) => ({ ...current, shelf: !current.shelf, page: 1 }));
+    /* Hai nút này là hai chế độ xem khác nhau: bật "PO đã lên kệ" thì tắt "chưa đủ số lượng",
+       nếu không danh sách bị ghép cả hai điều kiện và thường ra rỗng. */
+    setApplied((current) => ({ ...current, shelf: !current.shelf, short: false, page: 1 }));
   }, []);
 
-  /* Lọc "PO chưa về đủ số lượng": số tạm nhập < số lượng đặt. */
+  /* Lọc "PO chưa về đủ số lượng": số tạm nhập < số lượng đặt. Bật cái này thì tắt "đã lên kệ". */
   const toggleShortage = useCallback(() => {
-    setApplied((current) => ({ ...current, short: !current.short, page: 1 }));
+    setSelected(new Map());
+    setApplied((current) => ({ ...current, short: !current.short, shelf: false, page: 1 }));
   }, []);
 
   /** Mở hộp thoại chọn ô kệ kho F3 cho các PO đang tick. */
@@ -258,14 +289,18 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     setPlaceItems(rows);
   };
 
-  /** Xếp xong: cập nhật lại kệ + danh sách, chuyển sang sơ đồ kho mở ô vừa xếp. */
+  /**
+   * Xếp xong: cập nhật danh sách.
+   * Chọn "Để sau" (chưa đặt mức độ đầy) thì nhảy sang sơ đồ mở đúng ô để đặt;
+   * đã đặt xong rồi thì ở lại danh sách PO, không mở lại bảng đặt % lần nữa.
+   */
   const placed = (result) => {
     setPlaceItems(null);
     setSelected(new Map());
     setNotice(t('wh.done', { n: result.added, loc: result.loc }));
     setReloadToken((value) => value + 1);
     const first = result?.locs?.[0];
-    if (first) {
+    if (result?.deferred && first) {
       setFocus({ loc: first, n: Date.now() });
       setView('wh');
     }
@@ -281,12 +316,33 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     }
   }, [setPrimaryLang]);
 
+  /**
+   * Một PO có thể nằm trên kệ của kho F3 hoặc F10, nên khi bỏ khỏi kệ phải gỡ đúng kho
+   * mà PO đó đang nằm. Không tra được vị trí thì gỡ ở cả hai kho cho chắc.
+   */
+  const warehousesOfKey = (key) => {
+    const info = shelfLocs.get(key);
+    const locs = [info?.loc, ...(info?.slots ?? []).map((slot) => slot.loc)].filter(Boolean);
+    const found = [...new Set(locs.map(warehouseOfLoc).filter(Boolean))];
+    return found.length ? found : WAREHOUSES;
+  };
+
   const removeFromShelf = async () => {
     const keys = [...selected.keys()];
     if (!keys.length || shelfBusy) return;
     setShelfBusy(true);
     try {
-      await api.removeFromShelfSlot('', keys);
+      /* Gom theo kho để mỗi kho chỉ gọi một lần. */
+      const byWh = new Map();
+      keys.forEach((key) => {
+        warehousesOfKey(key).forEach((wh) => {
+          if (!byWh.has(wh)) byWh.set(wh, []);
+          byWh.get(wh).push(key);
+        });
+      });
+      for (const [wh, list] of byWh) {
+        await api.removeFromShelfSlot(wh, '', list);
+      }
       const result = await api.saveShelf({ remove: keys });
       setShelfKeys((result.items ?? []).map((item) => item.key));
       setSelected(new Map());
@@ -331,13 +387,16 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
             wh: 'warehouse',
             db: 'dashboard',
             users: 'users',
+            issue: 'issue',
           }[view] ?? 'list'}
           groupCount={groups.length}
           shelfCount={shelfLocs.size}
           rackCount={myRacks.length}
-          onOpenWarehouse={() => setView('wh')}
-          onOpenList={() => setView('list')}
-          onOpenDashboard={() => setView('db')}
+          issueCount={issueCount}
+          onOpenWarehouse={showWarehouse}
+          onOpenList={showList}
+          onOpenIssues={showIssues}
+          onOpenDashboard={showDashboard}
           onOpenUsers={() => setView('users')}
           onOpenGroups={() => setSettings('groups')}
           onOpenRacks={() => setSettings('racks')}
@@ -401,19 +460,31 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
 
         {openedViews.has('wh') && (
           <div className="app-view" hidden={view !== 'wh'}>
-            <WarehousePage reloadKey={reloadToken} active={view === 'wh'} dataMode={mode} focus={focus} />
+            <WarehousePage
+              reloadKey={reloadToken}
+              active={view === 'wh'}
+              dataMode={mode}
+              focus={focus}
+              onChanged={warehouseChanged}
+            />
           </div>
         )}
 
         {openedViews.has('db') && (
           <div className="app-view" hidden={view !== 'db'}>
-            <DashboardPage onOpenWarehouse={() => setView('wh')} active={view === 'db'} dataMode={mode} />
+            <DashboardPage onOpenWarehouse={showWarehouse} active={view === 'db'} dataMode={mode} />
           </div>
         )}
 
         {user?.role === 'admin' && openedViews.has('users') && (
           <div className="app-view" hidden={view !== 'users'}>
             <UsersPage user={user} active={view === 'users'} />
+          </div>
+        )}
+
+        {openedViews.has('issue') && (
+          <div className="app-view" hidden={view !== 'issue'}>
+            <IssuePage active={view === 'issue'} />
           </div>
         )}
       </div>

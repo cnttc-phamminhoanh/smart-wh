@@ -1,6 +1,7 @@
 import { sqlData } from './data-mode.mjs';
 import { query } from './db.mjs';
 import { demoStore } from './demo-store.mjs';
+import { inspectOf, inspectStates } from './inspection.mjs';
 import { sanitizeGroups } from './user-store.mjs';
 import { GOODS_TYPE_SQL, PO_LIST_SQL } from './sql-text.mjs';
 
@@ -364,6 +365,21 @@ const parseShelfKey = (key) => {
 const keyOfRow = (row) =>
   `${String(row?.po_no ?? '').trim()}|${String(row?.po_id ?? '').trim()}|${String(row?.mat_no ?? '').trim()}`;
 
+/**
+ * Gắn trạng thái kiểm hàng (đơn tạm nhập T8) cho một trang dòng PO:
+ * `inspect_state` = 'none' | 'waiting' | 'done', kèm `inspect_at` (ngày kiểm gần nhất).
+ */
+export const withInspect = async (rows) => {
+  if (!Array.isArray(rows) || !rows.length) return rows;
+  if (!sqlData()) return rows.map((row) => ({ ...row, inspect_state: null, inspect_at: null }));
+  const states = await inspectStates(rows);
+  if (!states) return rows.map((row) => ({ ...row, inspect_state: null, inspect_at: null }));
+  return rows.map((row) => {
+    const hit = inspectOf(states, row);
+    return { ...row, inspect_state: hit.state, inspect_at: hit.at ?? null };
+  });
+};
+
 // Số truy vấn chi tiết chạy song song khi mở kệ (kệ thường vài chục PO).
 const SHELF_PARALLEL = 6;
 
@@ -455,7 +471,7 @@ export const getPoList = async ({
 
     return {
       mode: sqlData() ? 'sql' : 'demo',
-      rows: ordered.slice(offset, offset + size),
+      rows: await withInspect(ordered.slice(offset, offset + size)),
       page: currentPage,
       pageSize: size,
       total: filtered.length,
@@ -511,7 +527,7 @@ export const getPoList = async ({
     });
 
     const offset = (currentPage - 1) * size;
-    const pageRows = ordered.slice(offset, offset + size).map(withPlace);
+    const pageRows = await withInspect(ordered.slice(offset, offset + size).map(withPlace));
 
     const stats = buildStats(shown);
 

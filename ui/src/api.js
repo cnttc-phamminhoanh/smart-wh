@@ -94,16 +94,46 @@ export const api = {
   /* Kệ PO: danh sách PO người dùng tự chọn để theo dõi riêng. */
   myShelf: (signal) => request('/api/me/shelf', { signal }),
 
+  /* Thông báo trong tài khoản (yêu cầu nhập kho chính thức do người khác gửi). */
+  myNotices: (signal) => request('/api/me/notices', { signal }),
+  readNotices: (ids) =>
+    request('/api/me/notices/read', { method: 'POST', body: JSON.stringify({ ids }) }),
+
+  /* Tài khoản đang hoạt động để chọn người nhận yêu cầu nhập kho (văn thư). */
+  recipients: (signal) => request('/api/me/recipients', { signal }),
+
+  /** Gửi yêu cầu nhập kho chính thức cho văn thư. */
+  requestInbound: (payload) =>
+    request('/api/requests/inbound', { method: 'POST', body: JSON.stringify(payload) }),
+
+  /* Phiếu phát liệu do PMC tạo bên ERP: danh sách, chi tiết, duyệt. */
+  issues: ({ q = '', status = '', page = 1, pageSize = 20 } = {}, signal) => {
+    const params = new URLSearchParams({ q, status, page: String(page), pageSize: String(pageSize) });
+    return request(`/api/issues?${params.toString()}`, { signal });
+  },
+  /* Chỉ đếm phiếu theo trạng thái (nhẹ, dùng cho số trên tab). */
+  issuesSummary: (signal) => request('/api/issues/summary', { signal }),
+  issueDetail: (sheetNo, signal) =>
+    request(`/api/issues/${encodeURIComponent(sheetNo)}`, { signal }),
+  issueSeen: (sheetNo) =>
+    request(`/api/issues/${encodeURIComponent(sheetNo)}/seen`, { method: 'POST' }),
+  approveIssue: (sheetNo, note = '') =>
+    request(`/api/issues/${encodeURIComponent(sheetNo)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
+
   saveShelf: (payload) =>
     request('/api/me/shelf', { method: 'PUT', body: JSON.stringify(payload) }),
 
   /* Dãy kệ tôi quản lý: dùng để gợi ý ô trống đúng khu vực mình phụ trách. */
-  myRacks: (signal) => request('/api/me/racks', { signal }),
+  myRacks: (wh = 'F3', signal) => request(`/api/me/racks?wh=${encodeURIComponent(wh)}`, { signal }),
 
-  saveMyRacks: (racks) =>
-    request('/api/me/racks', { method: 'PUT', body: JSON.stringify({ racks }) }),
+  saveMyRacks: (racks, wh = 'F3') =>
+    request('/api/me/racks', { method: 'PUT', body: JSON.stringify({ racks, wh }) }),
 
-  /* Kho F3: sơ đồ kệ + hàng đang nằm trên từng ô kệ. */
+  /* Một kho: sơ đồ kệ + hàng đang nằm trên từng ô kệ. */
+  warehouse: (wh = 'F3', signal) => request(`/api/warehouse/${encodeURIComponent(wh)}`, { signal }),
   warehouseF3: (signal) => request('/api/warehouse/f3', { signal }),
 
   /* Mọi ô kệ đang chứa một dòng PO (một PO có thể chia nhiều ô). */
@@ -131,23 +161,23 @@ export const api = {
   },
 
   /** Xếp PO lên ô kệ. `on` = ngày lên kệ thực tế (yyyy-mm-dd), bỏ trống thì máy chủ lấy hôm nay. */
-  placeOnShelf: (loc, entries, on) =>
-    request('/api/warehouse/f3/place', {
+  placeOnShelf: (wh, loc, entries, on) =>
+    request(`/api/warehouse/${encodeURIComponent(wh || 'F3')}/place`, {
       method: 'PUT',
-      body: JSON.stringify({ loc, entries, on }),
+      body: JSON.stringify({ loc, entries, on, wh }),
     }),
 
-  removeFromShelfSlot: (loc, keys) =>
-    request('/api/warehouse/f3/remove', {
+  removeFromShelfSlot: (wh, loc, keys) =>
+    request(`/api/warehouse/${encodeURIComponent(wh || 'F3')}/remove`, {
       method: 'PUT',
-      body: JSON.stringify({ loc, keys }),
+      body: JSON.stringify({ loc, keys, wh }),
     }),
 
   /** Mức độ đầy (%) của một ô kệ. */
-  setSlotFill: (loc, pct) =>
-    request('/api/warehouse/f3/fill', {
+  setSlotFill: (wh, loc, pct) =>
+    request(`/api/warehouse/${encodeURIComponent(wh || 'F3')}/fill`, {
       method: 'PUT',
-      body: JSON.stringify({ loc, pct }),
+      body: JSON.stringify({ loc, pct, wh }),
     }),
 
   changePassword: (currentPassword, newPassword) =>

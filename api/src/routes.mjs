@@ -1,6 +1,11 @@
 import { Router } from 'express';
 
 import { requireAuth, requireWrite } from './auth.mjs';
+import { inspectOf, inspectStates } from './inspection.mjs';
+import {
+  approveIssue, issueDetail, issueSummary, listIssues, markIssueSeen, syncIssueNotices,
+} from './issue.mjs';
+import { listNotices, markNoticesRead, sendInboundRequest } from './notices.mjs';
 import { getPoDetail, getPoList, searchGoodsTypes } from './po-service.mjs';
 import { buildPoWorkbook } from './po-export.mjs';
 import {
@@ -9,7 +14,6 @@ import {
   getUserGroups,
   getUserLang,
   getUserRacks,
-  getUserShelf,
   hasCustomPassword,
   listStoredRacks,
   sanitizeRacks,
@@ -17,13 +21,11 @@ import {
   setUserGroups,
   setUserLang,
   setUserRacks,
-  setUserShelf,
-  sanitizeShelf,
 } from './user-store.mjs';
 import * as accounts from './users.mjs';
 import { config, useBiDatabase, useDatabase } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
-import { getWarehouse, placeEntries, placementsByKey, placementsOfUser, removeEntries, setSlotFill } from './warehouse.mjs';
+import { getWarehouse, normalizeWarehouse, placeEntries, placementsByKey, placementsOfUser, removeEntries, removeOwnPlacements, setSlotFill, WAREHOUSES } from './warehouse.mjs';
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
 import { warmReceipts } from './dashboard-receipts.mjs';
 import { warmStock } from './dashboard-stock.mjs';
@@ -52,21 +54,43 @@ const saveRacksOf = async (user, list) => ((await sqlAccounts())
   : setUserRacks(user.username, list));
 
 /**
+ * Dãy kệ luôn lưu kèm tên kho ("F3:A1", "F10:C1") để trong database nhìn là biết
+ * dãy đó thuộc kho nào. Dữ liệu cũ ghi trần ("A1") vẫn đọc được: hiểu là kho F3.
+ */
+const DEFAULT_WH = 'F3';
+const rackWhOf = (code) => {
+  const text = String(code ?? '');
+  const cut = text.indexOf(':');
+  return cut > 0 ? text.slice(0, cut).toUpperCase() : DEFAULT_WH;
+};
+const rackCodeOf = (code) => {
+  const text = String(code ?? '');
+  const cut = text.indexOf(':');
+  return cut > 0 ? text.slice(cut + 1) : text;
+};
+const rackFull = (wh, code) => `${wh}:${code}`;
+
+/**
  * Dãy kệ đã có người khác phụ trách → trả về Map code → tên người giữ.
  * Mỗi dãy kệ chỉ thuộc một tài khoản, người khác không chọn được nữa.
  */
-const racksTakenByOthers = async (user) => {
+const racksTakenByOthers = async (user, rawWh = DEFAULT_WH) => {
+  const wh = normalizeWarehouse(rawWh);
   const byCode = new Map();
+  const add = (code, name) => {
+    if (rackWhOf(code) !== wh) return;
+    byCode.set(rackCodeOf(code), name);
+  };
   if (await sqlAccounts()) {
     const rows = await accounts.listRackOwners();
     rows.forEach((row) => {
-      if (row.userId !== user.id) byCode.set(row.code, row.name || row.username);
+      if (row.userId !== user.id) add(row.code, row.name || row.username);
     });
     return byCode;
   }
   listStoredRacks().forEach((row) => {
     if (String(row.username).toLowerCase() === String(user.username).toLowerCase()) return;
-    row.racks.forEach((code) => byCode.set(code, row.username));
+    row.racks.forEach((code) => add(code, row.username));
   });
   return byCode;
 };
@@ -151,18 +175,37 @@ apiRouter.post('/me/password', requireWrite, async (req, res, next) => {
  * Kệ PO của một tài khoản: lấy hàng thật đang nằm trên kệ (wh_placements, cột placed_by)
  * làm gốc, ghép thêm danh sách đã lưu trong file để không mất những lần lên kệ rất cũ.
  */
-const shelfOfUser = async (username) => {
-  const map = new Map(getUserShelf(username).map((entry) => [entry.key, entry]));
-  (await placementsOfUser(username)).forEach((entry, key) => {
-    if (!map.has(key)) map.set(key, entry);
-  });
+/**
+ * Kệ PO của một tài khoản — lấy thẳng từ bảng swh.wh_placements (placed_by = tài khoản đó).
+ * Trước đây danh sách này nằm trong file api/data/user-settings.json nên dễ lệch:
+ * xoá hàng trên sơ đồ thì bảng thật hết dòng mà file vẫn còn. Nay bảng thật là nguồn duy nhất.
+ */
+const shelfOfUser = async (user) => {
+  const map = new Map();
+  for (const wh of WAREHOUSES) {
+    (await placementsOfUser(user.username, wh)).forEach((entry, key) => {
+      map.set(key, entry);
+    });
+  }
   return [...map.values()].sort((a, b) => String(b.at ?? '').localeCompare(String(a.at ?? '')));
+};
+
+/** Vị trí kệ của mọi kho (F3 + F10) gộp lại: một PO có thể nằm ở ô của kho này hoặc kho kia. */
+const placementsAllByKey = async () => {
+  const out = new Map();
+  for (const wh of WAREHOUSES) {
+    (await placementsByKey(wh)).forEach((list, key) => {
+      const current = out.get(key) || [];
+      out.set(key, [...current, ...list]);
+    });
+  }
+  return out;
 };
 
 /** Kệ PO của tài khoản đang đăng nhập: khoá + thời điểm + vị trí kệ trong kho (nếu đã lên kệ). */
 apiRouter.get('/me/shelf', async (req, res) => {
-  const shelf = await shelfOfUser(req.user.username);
-  const locs = await placementsByKey();
+  const shelf = await shelfOfUser(req.user);
+  const locs = await placementsAllByKey();
   res.json({
     items: shelf.map(({ key, at }) => {
       const list = locs.get(key) || [];
@@ -186,44 +229,210 @@ apiRouter.get('/warehouse/f3/slots', async (req, res, next) => {
       res.status(400).json({ error: { code: 'BAD_KEY', message: 'Thiếu khoá PO.' } });
       return;
     }
-    const map = await placementsByKey();
+    const map = await placementsByKey(req.query?.wh);
     res.json({ key, slots: map.get(key) || [] });
   } catch (error) {
     next(error);
   }
 });
 
-/** Lên kệ thêm PO / bỏ PO khỏi kệ trong cùng một lần gọi. */
-apiRouter.put('/me/shelf', requireWrite, (req, res) => {
-  const rawAdd = Array.isArray(req.body?.add) ? req.body.add : [];
-  const removeKeys = new Set(
-    (Array.isArray(req.body?.remove) ? req.body.remove : [])
+/** Bỏ PO khỏi kệ của tôi. Kệ lấy từ bảng thật nên ở đây xoá đúng các dòng mình đã xếp. */
+apiRouter.put('/me/shelf', requireWrite, async (req, res, next) => {
+  try {
+    const removeKeys = (Array.isArray(req.body?.remove) ? req.body.remove : [])
       .map((key) => String(key ?? '').trim())
-      .filter(Boolean),
-  );
+      .filter(Boolean);
+    if (removeKeys.length) await removeOwnPlacements(req.user.username, removeKeys);
+    const shelf = await shelfOfUser(req.user);
+    res.json({
+      items: shelf.map(({ key, at }) => ({ key, at })),
+      count: shelf.length,
+      added: 0,
+      removed: removeKeys.length,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
 
-  const current = getUserShelf(req.user.username);
-  const existing = new Set(current.map((entry) => entry.key));
-  const added = sanitizeShelf(rawAdd).filter((entry) => !existing.has(entry.key));
-  const next = [
-    ...added,
-    ...current.filter((entry) => !removeKeys.has(entry.key)),
-  ];
+/**
+ * Thông báo trong tài khoản: yêu cầu nhập kho chính thức do người khác gửi.
+ * Lưu ở bảng swh.user_events (không tạo bảng mới), xem api/src/notices.mjs.
+ */
+apiRouter.get('/me/notices', async (req, res, next) => {
+  try {
+    res.json(await listNotices(req.user.username, req.query?.limit));
+  } catch (error) {
+    next(error);
+  }
+});
 
-  const shelf = setUserShelf(req.user.username, next);
-  res.json({
-    items: shelf.map(({ key, at }) => ({ key, at })),
-    count: shelf.length,
-    added: shelf.length - current.length + current.filter((entry) => removeKeys.has(entry.key)).length,
-    removed: current.filter((entry) => removeKeys.has(entry.key)).length,
-  });
+/** Bấm mở một thông báo → đánh dấu đã đọc. */
+apiRouter.post('/me/notices/read', async (req, res, next) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    res.json(await markNoticesRead(req.user.username, ids));
+  } catch (error) {
+    next(error);
+  }
+});
+
+/** Danh sách tài khoản đang hoạt động để chọn người nhận (văn thư). */
+apiRouter.get('/me/recipients', async (req, res, next) => {
+  try {
+    if (!(await sqlAccounts())) {
+      res.json({ items: [] });
+      return;
+    }
+    const users = await accounts.listUsers();
+    const items = users
+      .filter((row) => row.status === 'active' && row.username !== req.user.username)
+      .map((row) => ({
+        username: row.username,
+        displayName: row.displayName ?? null,
+        role: row.role,
+      }));
+    res.json({ items });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Phiếu phát liệu (PMC tạo bên ERP): danh sách + chi tiết + duyệt.
+ * Nguồn: dbo.scm_out1 / dbo.scm_out2 (chỉ đọc), trạng thái duyệt ở swh.issue_notice.
+ */
+apiRouter.get('/issues', async (req, res, next) => {
+  try {
+    await syncIssueNotices();
+    const [data, summary] = await Promise.all([
+      listIssues({
+        q: req.query?.q,
+        status: req.query?.status,
+        page: req.query?.page,
+        pageSize: req.query?.pageSize,
+      }),
+      issueSummary(),
+    ]);
+    res.json({ ...data, summary });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/* Số lượng phiếu theo trạng thái: dùng cho badge trên tab, không quét lại ERP. */
+apiRouter.get('/issues/summary', async (req, res, next) => {
+  try {
+    res.json(await issueSummary());
+  } catch (error) {
+    next(error);
+  }
+});
+
+apiRouter.get('/issues/:sheetNo', async (req, res, next) => {
+  try {
+    const detail = await issueDetail(req.params.sheetNo);
+    if (!detail) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Không tìm thấy phiếu phát liệu.' } });
+      return;
+    }
+    res.json(detail);
+  } catch (error) {
+    next(error);
+  }
+});
+
+apiRouter.post('/issues/:sheetNo/seen', async (req, res, next) => {
+  try {
+    res.json({ ok: true, changed: await markIssueSeen(req.params.sheetNo) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+apiRouter.post('/issues/:sheetNo/approve', requireWrite, async (req, res, next) => {
+  try {
+    const result = await approveIssue({
+      sheetNo: req.params.sheetNo,
+      username: req.user.username,
+      note: req.body?.note,
+    });
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    if (error.status === 400 || error.status === 404 || error.status === 409) {
+      res.status(error.status).json({ error: { code: 'ISSUE_APPROVE', message: error.message } });
+      return;
+    }
+    next(error);
+  }
+});
+
+/**
+ * Gửi "Yêu cầu nhập kho chính thức" cho văn thư.
+ * Chỉ những dòng PO đã hoàn thành kiểm (đơn tạm nhập T8) mới được gửi.
+ */
+apiRouter.post('/requests/inbound', requireWrite, async (req, res, next) => {
+  try {
+    const rows = (Array.isArray(req.body?.items) ? req.body.items : [])
+      .map((item) => ({
+        po_no: String(item?.po_no ?? '').trim(),
+        po_id: String(item?.po_id ?? '').trim(),
+        mat_no: String(item?.mat_no ?? '').trim(),
+        mat_name: String(item?.mat_name ?? '').trim(),
+        qty: item?.qty === null || item?.qty === undefined ? null : Number(item.qty),
+        unit: String(item?.unit ?? '').trim(),
+        loc: String(item?.loc ?? '').trim(),
+      }))
+      .filter((item) => item.po_no && item.mat_no);
+    if (!rows.length) {
+      res.status(400).json({ error: { code: 'NO_ITEM', message: 'Chưa chọn dòng PO nào.' } });
+      return;
+    }
+
+    const states = await inspectStates(rows);
+    if (!states) {
+      res.status(503).json({
+        error: { code: 'INSPECT_UNAVAILABLE', message: 'Chưa đọc được trạng thái kiểm từ ERP, thử lại sau.' },
+      });
+      return;
+    }
+    const notDone = rows.filter((row) => inspectOf(states, row).state !== 'done');
+    if (notDone.length) {
+      res.status(409).json({
+        error: {
+          code: 'NOT_INSPECTED',
+          message: 'Còn dòng PO chưa hoàn thành kiểm, chưa gửi được yêu cầu nhập kho chính thức.',
+          rows: notDone.map((row) => `${row.po_no} · ${row.mat_no}`),
+        },
+      });
+      return;
+    }
+
+    const result = await sendInboundRequest({
+      from: req.user.username,
+      to: (Array.isArray(req.body?.to) ? req.body.to : []).map((name) => String(name ?? '').trim()),
+      items: rows,
+      note: String(req.body?.note ?? '').trim(),
+    });
+    res.json({ ok: true, ...result });
+  } catch (error) {
+    if (error.status === 400) {
+      res.status(400).json({ error: { code: error.code ?? 'BAD_REQUEST', message: error.message } });
+      return;
+    }
+    next(error);
+  }
 });
 
 /** Dãy kệ tài khoản tự khai báo là mình quản lý (dùng để gợi ý ô trống). */
 apiRouter.get('/me/racks', async (req, res, next) => {
   try {
-    const [racks, takenMap] = await Promise.all([racksOf(req.user), racksTakenByOthers(req.user)]);
+    const wh = normalizeWarehouse(req.query?.wh);
+    const all = await racksOf(req.user);
+    const racks = all.filter((code) => rackWhOf(code) === wh).map(rackCodeOf);
+    const takenMap = await racksTakenByOthers(req.user, wh);
     res.json({
+      warehouse: wh,
       racks,
       taken: [...takenMap].map(([code, by]) => ({ code, by })),
     });
@@ -235,8 +444,9 @@ apiRouter.get('/me/racks', async (req, res, next) => {
 /** Lưu danh sách dãy kệ mình quản lý. Dãy kệ đã có người khác giữ thì từ chối. */
 apiRouter.put('/me/racks', requireWrite, async (req, res, next) => {
   try {
+    const wh = normalizeWarehouse(req.body?.wh ?? req.query?.wh);
     const wanted = sanitizeRacks(req.body?.racks ?? []);
-    const taken = await racksTakenByOthers(req.user);
+    const taken = await racksTakenByOthers(req.user, wh);
     const clash = wanted.filter((code) => taken.has(code));
 
     if (clash.length) {
@@ -248,8 +458,14 @@ apiRouter.put('/me/racks', requireWrite, async (req, res, next) => {
       );
     }
 
-    const racks = await saveRacksOf(req.user, wanted);
-    res.json({ racks });
+    // Giữ nguyên dãy của kho khác, chỉ thay phần của kho đang sửa.
+    const existing = await racksOf(req.user);
+    const kept = existing.filter((code) => rackWhOf(code) !== wh);
+    const racks = await saveRacksOf(req.user, [...kept, ...wanted.map((code) => rackFull(wh, code))]);
+    res.json({
+      warehouse: wh,
+      racks: racks.filter((code) => rackWhOf(code) === wh).map(rackCodeOf),
+    });
   } catch (error) {
     if (error?.number === 2601 || error?.number === 2627) {
       next(accounts.httpError(409, 'RACK_TAKEN', 'Dãy kệ vừa được người khác chọn. Vui lòng tải lại và thử lại.'));
@@ -315,10 +531,11 @@ apiRouter.put('/me/lang', requireWrite, async (req, res, next) => {
   }
 });
 
-/** Kho F3: sơ đồ kệ + hàng đang nằm trên từng ô. */
-apiRouter.get('/warehouse/f3', async (req, res, next) => {
+/** Một kho: sơ đồ kệ + hàng đang nằm trên từng ô. `/warehouse/f3` hoặc `/warehouse/f10`. */
+apiRouter.get('/warehouse/:wh', async (req, res, next) => {
   try {
-    const data = await getWarehouse();
+    const wh = normalizeWarehouse(req.params.wh);
+    const data = await getWarehouse(wh);
     res.json({ ...data, canEdit: true });
   } catch (err) {
     next(err);
@@ -419,23 +636,15 @@ apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {
   }
 });
 
-/** Xếp một nhóm PO lên một ô kệ của kho F3 (một lần cho cả nhóm). */
-apiRouter.put('/warehouse/f3/place', requireWrite, async (req, res) => {
+/** Xếp một nhóm PO lên một ô kệ của kho đang chọn (một lần cho cả nhóm). */
+apiRouter.put('/warehouse/:wh/place', requireWrite, async (req, res) => {
+  const wh = normalizeWarehouse(req.params.wh ?? req.body?.wh);
   try {
-    const result = await placeEntries(req.body?.loc, req.body?.entries, req.user.username, req.body?.on);
-    // PO vừa lên kệ cũng được ghi vào "kệ của tôi" để xem lại nhanh trong danh sách PO.
-    const current = getUserShelf(req.user.username);
-    const known = new Set(current.map((entry) => entry.key));
-    const add = (Array.isArray(req.body?.entries) ? req.body.entries : [])
-      .filter((entry) => entry?.key && !known.has(entry.key));
-    if (add.length) {
-      setUserShelf(req.user.username, [
-        ...add.map((entry) => ({ key: entry.key, row: entry })),
-        ...current,
-      ]);
-    }
-    const warehouse = await getWarehouse();
-    res.json({ ...result, warehouse: warehouse.stats });
+    const result = await placeEntries(wh, req.body?.loc, req.body?.entries, req.user.username, req.body?.on);
+    // Kệ PO của tài khoản nay suy ra từ chính bảng wh_placements (placed_by = mình),
+    // nên không phải ghi thêm file JSON như trước nữa.
+    const warehouse = await getWarehouse(wh);
+    res.json({ ...result, warehouse: warehouse.stats, wh });
   } catch (error) {
     if (error?.code === 'ONE_SLOT_ONLY') {
       res.status(409).json({ error: { code: error.code, message: error.message } });
@@ -450,21 +659,23 @@ apiRouter.put('/warehouse/f3/place', requireWrite, async (req, res) => {
 });
 
 /** Bỏ hàng khỏi ô kệ. */
-apiRouter.put('/warehouse/f3/remove', requireWrite, async (req, res, next) => {
+apiRouter.put('/warehouse/:wh/remove', requireWrite, async (req, res, next) => {
   try {
-    const result = await removeEntries(req.body?.loc, req.body?.keys);
-    const warehouse = await getWarehouse();
-    res.json({ ...result, warehouse: warehouse.stats });
+    const wh = normalizeWarehouse(req.params.wh ?? req.body?.wh);
+    const result = await removeEntries(wh, req.body?.loc, req.body?.keys);
+    const warehouse = await getWarehouse(wh);
+    res.json({ ...result, warehouse: warehouse.stats, wh });
   } catch (err) {
     next(err);
   }
 });
 
 /** Mức độ đầy (%) của một ô kệ — người quản lý tự ước lượng. */
-apiRouter.put('/warehouse/f3/fill', requireWrite, async (req, res) => {
+apiRouter.put('/warehouse/:wh/fill', requireWrite, async (req, res) => {
   try {
-    const result = await setSlotFill(req.body?.loc, req.body?.pct, req.user.username);
-    res.json(result);
+    const wh = normalizeWarehouse(req.params.wh ?? req.body?.wh);
+    const result = await setSlotFill(wh, req.body?.loc, req.body?.pct, req.user.username);
+    res.json({ ...result, wh });
   } catch (error) {
     if (error?.code === 'BAD_LOCATION' || error?.code === 'BAD_PCT') {
       res.status(400).json({ error: { code: error.code, message: error.message } });
@@ -488,12 +699,14 @@ apiRouter.get('/po-list', async (req, res, next) => {
       sortBy: req.query.sortBy,
       sortDir: req.query.sortDir,
       shelf: onShelf,
-      userShelf: onShelf ? await shelfOfUser(req.user.username) : [],
+      userShelf: onShelf ? await shelfOfUser(req.user) : [],
       // Danh sách thường: bỏ các PO đã lên kệ VÀ đã về đủ; PO còn nợ hàng vẫn hiện
       // kèm nhãn ô kệ để biết hàng đã nằm trên kệ rồi.
-      placedKeys: onShelf ? null : await placementsByKey(),
+      placedKeys: onShelf ? null : await placementsAllByKey(),
       // Nút "PO chưa về đủ": chỉ giữ dòng có số tạm nhập < số lượng đặt.
-      shortage: req.query.short === '1',
+      // "Đã lên kệ" và "chưa về đủ" là hai chế độ xem riêng, gửi kèm cả hai thì bỏ điều kiện thứ hai
+      // (nếu ghép lại danh sách gần như luôn rỗng).
+      shortage: !onShelf && req.query.short === '1',
     });
     res.json(result);
   } catch (error) {
@@ -512,7 +725,7 @@ apiRouter.get('/po-export', async (req, res, next) => {
       ncc: req.query.ncc ?? '',
       lang: req.query.lang ?? 'vi',
       shelf: onShelf,
-      userShelf: onShelf ? await shelfOfUser(req.user.username) : [],
+      userShelf: onShelf ? await shelfOfUser(req.user) : [],
       shortage: req.query.short === '1',
     });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');

@@ -1,0 +1,242 @@
+import { query } from './db.mjs';
+
+/**
+ * Phiếu phát liệu (issue order) do PMC tạo bên ERP: bảng dbo.scm_out1 (đầu phiếu)
+ * + dbo.scm_out2 (dòng hàng).
+ *
+ * Dấu hiệu "PMC đã ra lệnh phát" nằm ở cột rem của đầu phiếu: bắt đầu bằng 已下达
+ * (kèm thời điểm), còn 未下达 là chưa ra lệnh. Mỗi dòng chi tiết có project_no = 已下达
+ * khi dòng đó đã được ra lệnh — phiếu chỉ được coi là sẵn sàng khi mọi dòng đều 已下达
+ * (giống điều kiện trong trigger bên ERP).
+ *
+ * Ứng dụng KHÔNG ghi vào bảng ERP. Trạng thái thông báo/duyệt lưu ở swh.issue_notice.
+ */
+const PREFIX = 'WLAGI';
+const RELEASED = '已下达';
+const LINE_READY = '已下达';
+const SYNC_DAYS = 2;
+const SYNC_LIMIT = 500;
+const SYNC_GAP_MS = 45_000;
+
+let lastSync = 0;
+
+const keyOf = (sheetNo) => String(sheetNo ?? '').trim();
+
+/** Đồng bộ phiếu mới: thêm những phiếu đã ra lệnh mà ứng dụng chưa biết. */
+export const syncIssueNotices = async ({ force = false } = {}) => {
+  const now = Date.now();
+  if (!force && now - lastSync < SYNC_GAP_MS) return { skipped: true, added: 0 };
+  lastSync = now;
+  try {
+    const rows = await query(`
+      INSERT INTO swh.issue_notice (sheet_no, sheet_type, status, notified_at)
+      OUTPUT INSERTED.sheet_no
+      SELECT TOP (@limit) h.sheet_no, h.sheet_type, 'new', SYSUTCDATETIME()
+      FROM dbo.scm_out1 h WITH (NOLOCK)
+      WHERE LEFT(h.sheet_no, 5) = @prefix
+        AND h.rem LIKE @released
+        AND h.sheet_date >= DATEADD(day, -@days, GETDATE())
+        AND NOT EXISTS (SELECT 1 FROM swh.issue_notice n WHERE n.sheet_no = h.sheet_no)
+        AND NOT EXISTS (
+          SELECT 1 FROM dbo.scm_out2 d WITH (NOLOCK)
+          WHERE d.sheet_no = h.sheet_no AND ISNULL(d.project_no, '') <> @ready
+        )
+      ORDER BY h.sheet_date DESC`,
+    { limit: SYNC_LIMIT, prefix: PREFIX, released: `${RELEASED}%`, days: SYNC_DAYS, ready: LINE_READY });
+    return { skipped: false, added: rows.length };
+  } catch (error) {
+    /* Thiếu quyền / ERP bận thì thôi, lần sau đồng bộ tiếp — không chặn màn hình */
+    return { skipped: false, added: 0, error: error?.message ?? 'sync failed' };
+  }
+};
+
+/** Đếm nhanh cho huy hiệu trên tab. */
+export const issueSummary = async () => {
+  const rows = await query(`
+    SELECT
+      SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS fresh,
+      SUM(CASE WHEN status = 'seen' THEN 1 ELSE 0 END) AS seen,
+      SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
+      SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected
+    FROM swh.issue_notice`);
+  const row = rows[0] ?? {};
+  return {
+    new: Number(row.fresh) || 0,
+    seen: Number(row.seen) || 0,
+    approved: Number(row.approved) || 0,
+    rejected: Number(row.rejected) || 0,
+  };
+};
+
+/** Danh sách phiếu phát liệu kèm số dòng, số mã NPL. */
+export const listIssues = async ({
+  q = '', status = '', page = 1, pageSize = 20,
+} = {}) => {
+  const term = String(q ?? '').trim();
+  const wantStatus = ['new', 'seen', 'approved', 'rejected'].includes(status) ? status : '';
+  const take = Math.min(Math.max(Number(pageSize) || 20, 1), 200);
+  const current = Math.max(Number(page) || 1, 1);
+  const skip = (current - 1) * take;
+  const params = {
+    q: term ? `%${term}%` : '',
+    status: wantStatus,
+    skip,
+    take,
+  };
+
+  const where = `
+    WHERE (@status = '' OR n.status = @status)
+      AND (
+        @q = ''
+        OR n.sheet_no LIKE @q
+        OR EXISTS (
+          SELECT 1 FROM dbo.scm_out2 d2 WITH (NOLOCK)
+          WHERE d2.sheet_no = n.sheet_no AND (d2.goods_no LIKE @q OR d2.made_lot LIKE @q)
+        )
+      )`;
+
+  const rows = await query(`
+    SELECT n.sheet_no, n.status, n.notified_at, n.seen_at, n.acted_by, n.acted_at, n.note,
+           h.sheet_date, h.rem, h.create_user, e.emp_name AS created_by_name,
+           l.line_count, l.mat_count, l.qty_sum, l.unit_first, l.unit_count
+    FROM swh.issue_notice n
+    LEFT JOIN dbo.scm_out1 h WITH (NOLOCK) ON h.sheet_no = n.sheet_no
+    LEFT JOIN dbo.bas_emp e WITH (NOLOCK) ON e.emp_no = h.create_user
+    CROSS APPLY (
+      SELECT COUNT(*) AS line_count,
+             COUNT(DISTINCT d.goods_no) AS mat_count,
+             SUM(CAST(d.sheet_qty AS decimal(18, 4))) AS qty_sum,
+             MIN(d.unit_no) AS unit_first,
+             COUNT(DISTINCT d.unit_no) AS unit_count
+      FROM dbo.scm_out2 d WITH (NOLOCK)
+      WHERE d.sheet_no = n.sheet_no
+    ) l
+    ${where}
+    ORDER BY h.sheet_date DESC, n.sheet_no DESC
+    OFFSET @skip ROWS FETCH NEXT @take ROWS ONLY`, params);
+
+  const totalRows = await query(`
+    SELECT COUNT(*) AS total FROM swh.issue_notice n ${where}`, params);
+
+  return {
+    rows: rows.map((row) => ({
+      sheet_no: row.sheet_no,
+      status: row.status,
+      notified_at: row.notified_at,
+      seen_at: row.seen_at,
+      acted_by: row.acted_by,
+      acted_at: row.acted_at,
+      note: row.note,
+      sheet_date: row.sheet_date,
+      rem: row.rem,
+      create_user: row.create_user,
+      created_by_name: row.created_by_name ?? '',
+      line_count: Number(row.line_count) || 0,
+      mat_count: Number(row.mat_count) || 0,
+      qty_sum: row.qty_sum === null ? null : Number(row.qty_sum),
+      unit_first: row.unit_first ?? '',
+      unit_count: Number(row.unit_count) || 1,
+    })),
+    total: Number(totalRows[0]?.total) || 0,
+    page: current,
+    pageSize: take,
+  };
+};
+
+/** Chi tiết một phiếu: đầu phiếu + dòng hàng + trạng thái duyệt trong ứng dụng. */
+export const issueDetail = async (sheetNo) => {
+  const no = keyOf(sheetNo);
+  if (!no) return null;
+  const head = await query(`
+    SELECT h.sheet_no, h.sheet_type, h.sheet_date, h.rem, h.sheet_sta, h.create_user,
+           e.emp_name AS created_by_name,
+           h.def01, h.def02, h.def03, h.def04, h.def05, h.st_no
+    FROM dbo.scm_out1 h WITH (NOLOCK)
+    LEFT JOIN dbo.bas_emp e WITH (NOLOCK) ON e.emp_no = h.create_user
+    WHERE h.sheet_no = @no`, { no });
+  if (!head.length) return null;
+
+  const lines = await query(`
+    SELECT d.sheet_id, d.goods_no, g.goods_name, d.unit_no, d.unit_rate, d.sheet_qty,
+           d.made_lot, d.st_no, d.def01, d.def02, d.def03, d.mo_no, d.project_no
+    FROM dbo.scm_out2 d WITH (NOLOCK)
+    LEFT JOIN dbo.bas_goods g WITH (NOLOCK) ON g.goods_no = d.goods_no
+    WHERE d.sheet_no = @no
+    ORDER BY d.sheet_id`, { no });
+
+  const notice = await query(`
+    SELECT sheet_no, status, notified_at, seen_at, acted_by, acted_at, note
+    FROM swh.issue_notice WHERE sheet_no = @no`, { no });
+
+  return {
+    header: head[0],
+    lines: lines.map((row) => ({
+      sheet_id: row.sheet_id,
+      goods_no: row.goods_no,
+      goods_name: row.goods_name,
+      unit_no: row.unit_no,
+      unit_rate: row.unit_rate === null ? null : Number(row.unit_rate),
+      qty: row.sheet_qty === null ? null : Number(row.sheet_qty),
+      made_lot: row.made_lot,
+      st_no: row.st_no,
+      def01: row.def01,
+      def02: row.def02,
+      def03: row.def03,
+      mo_no: row.mo_no,
+      project_no: row.project_no,
+    })),
+    notice: notice[0] ?? null,
+  };
+};
+
+/** Quản kho mở phiếu: đánh dấu đã xem (chỉ đổi khi còn 'new'). */
+export const markIssueSeen = async (sheetNo) => {
+  const no = keyOf(sheetNo);
+  if (!no) return 0;
+  const rows = await query(`
+    UPDATE swh.issue_notice
+    SET status = 'seen', seen_at = SYSUTCDATETIME()
+    OUTPUT INSERTED.sheet_no
+    WHERE sheet_no = @no AND status = 'new'`, { no });
+  return rows.length;
+};
+
+/**
+ * Duyệt phiếu phát liệu.
+ * Hiện chỉ ghi nhận trong ứng dụng. Muốn ERP cũng đổi trạng thái thì đặt
+ * SWH_ISSUE_ERP_WRITE=1 sau khi đã xác nhận đúng cột/giá trị nghiệp vụ.
+ */
+export const approveIssue = async ({ sheetNo, username, note = '' }) => {
+  const no = keyOf(sheetNo);
+  if (!no) {
+    const error = new Error('Thiếu số phiếu.');
+    error.status = 400;
+    throw error;
+  }
+  const current = await query(`
+    SELECT status FROM swh.issue_notice WHERE sheet_no = @no`, { no });
+  if (!current.length) {
+    const error = new Error('Phiếu này không có trong danh sách thông báo.');
+    error.status = 404;
+    throw error;
+  }
+  if (current[0].status === 'approved') {
+    const error = new Error('Phiếu đã được duyệt trước đó.');
+    error.status = 409;
+    throw error;
+  }
+
+  if (process.env.SWH_ISSUE_ERP_WRITE === '1') {
+    await query(`
+      UPDATE dbo.scm_out1
+      SET sheet_sta = '1', check_user = @u, check_date = GETDATE()
+      WHERE sheet_no = @no AND sheet_sta = '0'`, { no, u: String(username ?? '').slice(0, 20) });
+  }
+
+  const rows = await query(`
+    UPDATE swh.issue_notice
+    SET status = 'approved', acted_by = @u, acted_at = SYSUTCDATETIME(), note = @note
+    OUTPUT INSERTED.sheet_no, INSERTED.status, INSERTED.acted_by, INSERTED.acted_at
+    WHERE sheet_no = @no`, { no, u: String(username ?? '').slice(0, 60), note: String(note ?? '').slice(0, 300) });
+  return rows[0] ?? null;
+};

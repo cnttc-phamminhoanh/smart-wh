@@ -75,58 +75,11 @@ export const setUserGroups = (username, groups) => {
 
 /* ---------------------------- Kệ PO ---------------------------- */
 /**
- * "Kệ" = danh sách PO người dùng tự chọn để theo dõi riêng.
- * Mỗi mục lưu khoá `po_no|po_id|mat_no` + thời điểm lên kệ + bản sao dữ liệu lúc lên kệ
- * (bản sao chỉ dùng khi PO đã ra khỏi cửa sổ 30 ngày, lúc đó vẫn hiện được trên kệ).
+ * "Kệ PO" nay lấy thẳng từ bảng swh.wh_placements (xem warehouse.mjs), không còn lưu
+ * danh sách riêng trong file nữa — chỉ giữ hàm tạo khoá dùng chung.
  */
-const MAX_SHELF = 300;
-const SHELF_KEY = /^[^|\s]{1,80}\|[^|]{1,40}\|[^|]{1,120}$/;
-
 export const shelfKeyOf = (row) =>
   `${String(row?.po_no ?? '').trim()}|${String(row?.po_id ?? '').trim()}|${String(row?.mat_no ?? '').trim()}`;
-
-const plainRow = (row) => {
-  if (!row || typeof row !== 'object' || Array.isArray(row)) return null;
-  const out = {};
-  for (const [key, value] of Object.entries(row)) {
-    if (typeof value === 'string' || typeof value === 'number' || value === null) out[key] = value;
-  }
-  return Object.keys(out).length ? out : null;
-};
-
-/** Chuẩn hoá danh sách mục trên kệ: bỏ khoá sai/trùng, tối đa MAX_SHELF mục. */
-export const sanitizeShelf = (input) => {
-  const list = Array.isArray(input) ? input : [];
-  const seen = new Set();
-  const result = [];
-  for (const raw of list) {
-    const entry = typeof raw === 'string' ? { key: raw } : raw;
-    const key = String(entry?.key ?? '').trim();
-    if (!SHELF_KEY.test(key) || seen.has(key)) continue;
-    seen.add(key);
-    result.push({
-      key,
-      at: typeof entry?.at === 'string' ? entry.at : new Date().toISOString(),
-      row: plainRow(entry?.row),
-    });
-    if (result.length >= MAX_SHELF) break;
-  }
-  return result;
-};
-
-/** Các PO đang nằm trên kệ của tài khoản (mới lên kệ nhất đứng đầu). */
-export const getUserShelf = (username) => {
-  if (!username) return [];
-  return sanitizeShelf(readAll()[keyOf(username)]?.shelf);
-};
-
-/** Ghi đè kệ của tài khoản, trả về danh sách sau khi lưu. */
-export const setUserShelf = (username, entries) => {
-  if (!username) throw new Error('Thiếu tài khoản');
-  const shelf = sanitizeShelf(entries);
-  patchUser(username, { shelf });
-  return shelf;
-};
 
 /* ------------------------ Dãy kệ tôi quản lý ------------------------ */
 /**
@@ -134,7 +87,8 @@ export const setUserShelf = (username, entries) => {
  * Dùng để gợi ý ô trống đúng khu vực: dãy khai báo được ưu tiên trước, đúng thứ tự đã chọn.
  */
 const MAX_RACKS = 120;
-const RACK_CODE = /^[A-Za-z0-9._-]{1,20}$/;
+/* Mã dãy kệ, có thể kèm tiền tố kho cho kho thứ hai: "A1" hoặc "F10:A1". */
+const RACK_CODE = /^[A-Z0-9._-]{1,20}(?::[A-Z0-9]{1,3})?$/;
 
 export const sanitizeRacks = (input) => {
   const list = Array.isArray(input) ? input : String(input ?? '').split(',');
