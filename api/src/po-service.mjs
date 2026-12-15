@@ -146,8 +146,14 @@ const isOverdue = (row) => {
   return Boolean(promised && today && promised < today);
 };
 
-/** PO chưa về đủ số lượng: số tạm nhập (đã gộp các phiếu) nhỏ hơn số lượng đặt. */
-const isShortage = (row) => Number(row.temp_rcv_qty ?? 0) < Number(row.po_qty ?? 0);
+/**
+ * PO chưa về đủ số lượng: phải CÓ hàng tạm nhập nhưng chưa đủ so với số lượng đặt.
+ * Hàng chưa về lần nào (tạm nhập = 0) không tính vào nhóm này.
+ */
+const isShortage = (row) => {
+  const received = Number(row.temp_rcv_qty ?? 0);
+  return received > 0 && received < Number(row.po_qty ?? 0);
+};
 
 const buildStats = (rows) => {
   const statusCounts = {};

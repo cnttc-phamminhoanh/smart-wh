@@ -67,6 +67,8 @@ export default function AppHeader({
   // Quản lý tài khoản không còn là tab riêng — nằm trong menu tài khoản (chỉ admin).
   const tabs = [
     { id: 'list', label: t('user.poList'), Icon: Table2, go: onOpenList },
+    { id: 'warehouse', label: t('user.warehouse'), Icon: Warehouse, go: onOpenWarehouse },
+    { id: 'dashboard', label: t('db.tab'), Icon: LayoutDashboard, go: onOpenDashboard },
     {
       id: 'issue',
       label: t('issue.tab'),
@@ -74,8 +76,6 @@ export default function AppHeader({
       go: onOpenIssues,
       count: issueCount ?? 0,
     },
-    { id: 'warehouse', label: t('user.warehouse'), Icon: Warehouse, go: onOpenWarehouse },
-    { id: 'dashboard', label: t('db.tab'), Icon: LayoutDashboard, go: onOpenDashboard },
   ];
 
   // Bấm ra ngoài hoặc Esc thì đóng menu tài khoản.

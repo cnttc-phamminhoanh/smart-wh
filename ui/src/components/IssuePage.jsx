@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, ChevronLeft, ChevronRight, ClipboardList, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import {
+  Check, ChevronLeft, ChevronRight, ClipboardList, Inbox, Loader2, RefreshCw, Search, X,
+} from 'lucide-react';
 
 import { api } from '../api.js';
 import { formatDate, formatNumber } from '../lib/format.js';
@@ -33,6 +36,12 @@ export default function IssuePage({ active = true }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  /* Nút "Tải lại" gắn lên thanh tiêu đề, cạnh nút đổi ngôn ngữ — giống tab Dashboard. */
+  const [actionSlot, setActionSlot] = useState(null);
+
+  useEffect(() => {
+    setActionSlot(document.getElementById('swh-header-slot'));
+  }, []);
 
   const load = useCallback(async (signal) => {
     setLoading(true);
@@ -103,6 +112,18 @@ export default function IssuePage({ active = true }) {
     }
   };
 
+  const submitSearch = (event) => {
+    event?.preventDefault();
+    setTerm(q.trim());
+    setPage(1);
+  };
+
+  const clearSearch = () => {
+    setQ('');
+    setTerm('');
+    setPage(1);
+  };
+
   const rows = data?.rows ?? [];
   const total = data?.total ?? 0;
   const pageSize = data?.pageSize ?? 20;
@@ -118,160 +139,212 @@ export default function IssuePage({ active = true }) {
   }), [t]);
 
   const summary = data?.summary ?? {};
+  const allCount = (summary.new ?? 0) + (summary.seen ?? 0)
+    + (summary.approved ?? 0) + (summary.rejected ?? 0);
+  const countOf = { '': allCount, new: summary.new, seen: summary.seen, approved: summary.approved };
 
   return (
     <div className="issue-page">
-      <div className="table-head">
-        <h3 className="table-title">
-          <ClipboardList size={15} />
-          {' '}
-          {t('issue.title')}
-        </h3>
-        <div className="table-head-right">
-          <label className="issue-search">
-            <Search size={13} />
-            <input
-              type="search"
-              value={q}
-              placeholder={t('issue.searchPh')}
-              onChange={(event) => setQ(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  setTerm(q.trim());
-                  setPage(1);
-                }
-              }}
-            />
-          </label>
-          <button
-            type="button"
-            className="page-btn"
-            onClick={() => { setTerm(q.trim()); setPage(1); }}
-            aria-label={t('issue.search')}
-            title={t('issue.search')}
-          >
-            <Search size={14} />
-          </button>
-          <button
-            type="button"
-            className="page-btn"
-            onClick={() => load()}
-            aria-label={t('issue.reload')}
-            title={t('issue.reload')}
-          >
-            <RefreshCw size={14} />
-          </button>
+      {active && actionSlot && createPortal(
+        <button
+          type="button"
+          className="wh-zbtn is-text"
+          onClick={() => load()}
+          disabled={loading}
+          data-spin={loading}
+        >
+          <RefreshCw size={13} />
+          {t('issue.reload')}
+        </button>,
+        actionSlot,
+      )}
+
+      <section className="card table-card">
+        <div className="table-head">
+          <h3 className="table-title">
+            <ClipboardList size={15} />
+            {' '}
+            {t('issue.title')}
+          </h3>
+
+          <div className="table-head-right">
+            <form className="tb-search issue-search" onSubmit={submitSearch} role="search">
+              <Search size={13} className="tb-search-icon" aria-hidden="true" />
+              <input
+                className="tb-search-input"
+                type="search"
+                value={q}
+                placeholder={t('issue.searchPh')}
+                aria-label={t('issue.searchPh')}
+                autoComplete="off"
+                onChange={(event) => setQ(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    if (q) clearSearch();
+                    event.currentTarget.blur();
+                  }
+                }}
+              />
+              {q && (
+                <button type="button" className="tb-search-x" onClick={clearSearch} aria-label={t('issue.search')} title={t('issue.search')}>
+                  <X size={11} />
+                </button>
+              )}
+            </form>
+
+            <div className="issue-seg" role="group" aria-label={t('issue.col.status')}>
+              {FILTERS.map((key) => (
+                <button
+                  key={key || 'all'}
+                  type="button"
+                  className="issue-seg-btn"
+                  data-on={status === key}
+                  aria-pressed={status === key}
+                  onClick={() => { setStatus(key); setPage(1); }}
+                >
+                  {key ? statusLabel[key] : t('issue.status.all')}
+                  {data && countOf[key] ? <b>{formatNumber(countOf[key])}</b> : null}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div className="issue-filters">
-        {FILTERS.map((key) => (
-          <button
-            key={key || 'all'}
-            type="button"
-            className="issue-chip"
-            data-on={status === key}
-            onClick={() => { setStatus(key); setPage(1); }}
-          >
-            {key ? statusLabel[key] : t('issue.status.all')}
-            {key === 'new' && summary.new ? <b>{formatNumber(summary.new)}</b> : null}
-            {key === 'approved' && summary.approved ? <b>{formatNumber(summary.approved)}</b> : null}
-          </button>
-        ))}
-      </div>
+        {error && (
+          <div className="table-error">
+            <X size={15} />
+            <span>{error}</span>
+            <button type="button" className="page-btn" onClick={() => load()}>
+              <RefreshCw size={13} />
+              {' '}
+              {t('issue.reload')}
+            </button>
+          </div>
+        )}
 
-      {error && <div className="table-error">{error}</div>}
-      {notice && <div className="issue-toast">{notice}</div>}
+        {notice && (
+          <div className="issue-toast">
+            <Check size={14} />
+            {notice}
+          </div>
+        )}
 
-      <div className="table-wrap">
-        <table className="po-table issue-table">
-          <thead>
-            <tr>
-              <th>{t('issue.col.sheet')}</th>
-              <th>{t('issue.col.date')}</th>
-              <th className="num">{t('issue.col.lines')}</th>
-              <th className="num">{t('issue.col.mats')}</th>
-              <th className="num">{t('issue.col.qty')}</th>
-              <th>{t('issue.col.status')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {loading && !data && (
+        <div className="table-scroll">
+          <table className="po-table issue-table">
+            <thead>
               <tr>
-                <td colSpan={7} className="table-empty">
-                  <Loader2 size={16} className="spin" />
-                  {' '}
-                  {t('issue.loading')}
-                </td>
+                <th>{t('issue.col.sheet')}</th>
+                <th>{t('issue.col.date')}</th>
+                <th>{t('issue.col.mat')}</th>
+                <th className="num">{t('issue.col.lots')}</th>
+                <th className="num">{t('issue.col.qty')}</th>
+                <th>{t('issue.col.status')}</th>
               </tr>
-            )}
-            {!loading && rows.length === 0 && (
-              <tr>
-                <td colSpan={7} className="table-empty">{t('issue.empty')}</td>
-              </tr>
-            )}
-            {rows.map((row) => (
-              <tr key={row.sheet_no} onClick={() => openDetail(row.sheet_no)}>
-                <td>
-                  <code className="issue-no">{row.sheet_no}</code>
-                  <ChevronRight size={12} className="issue-go" />
-                </td>
-                <td>{row.sheet_date ? formatDate(String(row.sheet_date).slice(0, 10)) : '—'}</td>
-                <td className="num">{formatNumber(row.line_count)}</td>
-                <td className="num">{formatNumber(row.mat_count)}</td>
-                <td className="num">
-                  {row.qty_sum == null
-                    ? '—'
-                    : row.unit_count > 1
-                      ? t('issue.multiUnit', { n: formatNumber(row.unit_count) })
-                      : `${formatNumber(row.qty_sum)} ${row.unit_first || ''}`}
-                </td>
-                <td>
-                  <span className="issue-state" data-state={row.status}>
-                    {statusLabel[row.status] ?? row.status}
-                  </span>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {loading && !data && (
+                <tr>
+                  <td colSpan={6} className="table-empty">
+                    <Loader2 size={16} className="spin" />
+                    {' '}
+                    {t('issue.loading')}
+                  </td>
+                </tr>
+              )}
+              {!loading && rows.length === 0 && (
+                <tr>
+                  <td colSpan={6}>
+                    <div className="issue-empty">
+                      <Inbox size={26} />
+                      <span>{t('issue.empty')}</span>
+                    </div>
+                  </td>
+                </tr>
+              )}
+              {rows.map((row) => (
+                <tr key={row.sheet_no} data-state={row.status} onClick={() => openDetail(row.sheet_no)}>
+                  <td>
+                    <span className="issue-no">
+                      {row.sheet_no}
+                      <ChevronRight size={13} className="issue-go" />
+                    </span>
+                  </td>
+                  <td>{row.sheet_date ? formatDate(String(row.sheet_date).slice(0, 10)) : '—'}</td>
+                  <td>
+                    {row.mat_first ? (
+                      <span className="issue-mat" title={row.mat_count > 1 ? t('issue.matCount', { n: row.mat_count }) : row.mat_first}>
+                        {row.mat_first}
+                        {row.mat_count > 1 && <i>+{row.mat_count - 1}</i>}
+                      </span>
+                    ) : <span className="db-muted">—</span>}
+                  </td>
+                  <td className="num">
+                    {row.lot_count
+                      ? <span className="issue-lots" title={row.lot_first || ''}>{formatNumber(row.lot_count)}</span>
+                      : <span className="db-muted">—</span>}
+                  </td>
+                  <td className="num">
+                    {row.qty_sum == null
+                      ? '—'
+                      : row.unit_count > 1
+                        ? t('issue.multiUnit', { n: formatNumber(row.unit_count) })
+                        : `${formatNumber(row.qty_sum)} ${row.unit_first || ''}`}
+                  </td>
+                  <td>
+                    <span className="issue-state" data-state={row.status}>
+                      {statusLabel[row.status] ?? row.status}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
 
-      <div className="table-foot">
-        <div className="foot-info">
-          {t('issue.foot', {
-            start: formatNumber(start),
-            end: formatNumber(end),
-            total: formatNumber(total),
-          })}
+        <div className="table-foot">
+          <div className="foot-info">
+            {t('issue.foot', {
+              start: formatNumber(start),
+              end: formatNumber(end),
+              total: formatNumber(total),
+            })}
+          </div>
+          <div className="foot-right">
+            <button type="button" className="page-btn" onClick={() => setPage((v) => Math.max(v - 1, 1))} disabled={page <= 1}>
+              <ChevronLeft size={14} />
+            </button>
+            <span className="foot-page">{t('issue.page', { p: page, n: pages })}</span>
+            <button type="button" className="page-btn" onClick={() => setPage((v) => Math.min(v + 1, pages))} disabled={page >= pages}>
+              <ChevronRight size={14} />
+            </button>
+          </div>
         </div>
-        <div className="foot-right">
-          <button type="button" className="page-btn" onClick={() => setPage((v) => Math.max(v - 1, 1))} disabled={page <= 1}>
-            <ChevronLeft size={14} />
-          </button>
-          <span className="foot-page">{t('issue.page', { p: page, n: pages })}</span>
-          <button type="button" className="page-btn" onClick={() => setPage((v) => Math.min(v + 1, pages))} disabled={page >= pages}>
-            <ChevronRight size={14} />
-          </button>
-        </div>
-      </div>
+      </section>
 
       {openNo && (
         <div className="po-modal-root" role="presentation">
           <div className="po-modal-backdrop" onClick={closeDetail} />
           <div className="place-modal is-issue" role="dialog" aria-modal="true" aria-label={t('issue.detailTitle')}>
-            <div className="group-head">
-              <div>
-                <span className="pk-step-badge">
-                  <ClipboardList size={11} />
-                  {' '}
-                  {detail?.notice ? statusLabel[detail.notice.status] ?? detail.notice.status : t('issue.detailTitle')}
+            <div className="issue-head">
+              <div className="issue-head-main">
+                <span className="issue-head-icon">
+                  <ClipboardList size={20} />
                 </span>
-                <h2>{openNo}</h2>
+                <div className="issue-head-text">
+                  <div className="issue-head-no">{openNo}</div>
+                  <div className="issue-head-sub">{t('issue.detailTitle')}</div>
+                </div>
               </div>
-              <button type="button" className="btn-icon" onClick={closeDetail} aria-label={t('wh.cancel')} title={t('wh.cancel')}>
-                <X size={16} />
-              </button>
+              <div className="issue-head-right">
+                {detail?.notice && (
+                  <span className="issue-state" data-state={detail.notice.status}>
+                    {statusLabel[detail.notice.status] ?? detail.notice.status}
+                  </span>
+                )}
+                <button type="button" className="btn-icon" onClick={closeDetail} aria-label={t('wh.cancel')} title={t('wh.cancel')}>
+                  <X size={16} />
+                </button>
+              </div>
             </div>
 
             {detailLoading && (
@@ -284,11 +357,25 @@ export default function IssuePage({ active = true }) {
 
             {detail && (
               <div className="issue-detail">
-                <div className="issue-detail-meta">
-                  <span><em>{t('issue.col.date')}</em>{detail.header?.sheet_date ? formatDate(String(detail.header.sheet_date).slice(0, 10)) : '—'}</span>
-                  <span><em>{t('issue.createdBy')}</em>{detail.header?.created_by_name || detail.header?.create_user || '—'}</span>
-                  <span><em>{t('issue.releasedAt')}</em>{releaseAt(detail.header?.rem) || '—'}</span>
-                  <span><em>{t('issue.moNo')}</em>{detail.header?.def04 || '—'}</span>
+                <div className="issue-facts">
+                  <div className="issue-fact">
+                    <em>{t('issue.col.date')}</em>
+                    <b>{detail.header?.sheet_date ? formatDate(String(detail.header.sheet_date).slice(0, 10)) : '—'}</b>
+                  </div>
+                  <div className="issue-fact">
+                    <em>{t('issue.createdBy')}</em>
+                    <b title={detail.header?.created_by_name || detail.header?.create_user || ''}>
+                      {detail.header?.created_by_name || detail.header?.create_user || '—'}
+                    </b>
+                  </div>
+                  <div className="issue-fact">
+                    <em>{t('issue.releasedAt')}</em>
+                    <b>{releaseAt(detail.header?.rem) || '—'}</b>
+                  </div>
+                  <div className="issue-fact">
+                    <em>{t('issue.moNo')}</em>
+                    <b title={detail.header?.def04 || ''}>{detail.header?.def04 || '—'}</b>
+                  </div>
                 </div>
 
                 <div className="issue-lines">
@@ -308,7 +395,7 @@ export default function IssuePage({ active = true }) {
                       {detail.lines.map((line, index) => (
                         <tr key={`${line.sheet_id}-${line.goods_no}`}>
                           <td>{index + 1}</td>
-                          <td><code>{line.goods_no}</code></td>
+                          <td><span className="issue-mat">{line.goods_no}</span></td>
                           <td className="issue-name" title={line.goods_name}>{line.goods_name || '—'}</td>
                           <td className="num">{line.qty == null ? '—' : formatNumber(line.qty)}</td>
                           <td>{line.unit_no || '—'}</td>
@@ -320,11 +407,10 @@ export default function IssuePage({ active = true }) {
                   </table>
                 </div>
 
-                <div className="issue-detail-foot">
+                <div className="issue-detail-foot" data-done={detail.notice?.status === 'approved'}>
                   {detail.notice?.status === 'approved' ? (
                     <em className="issue-done">
-                      <Check size={13} />
-                      {' '}
+                      <Check size={14} />
                       {t('issue.approvedAt', {
                         by: detail.notice.acted_by || '—',
                         at: detail.notice.acted_at ? formatDate(String(detail.notice.acted_at).slice(0, 10)) : '—',
@@ -340,8 +426,8 @@ export default function IssuePage({ active = true }) {
                         onChange={(event) => setNote(event.target.value)}
                         placeholder={t('issue.notePh')}
                       />
-                      <button type="button" className="btn btn-primary" onClick={approve} disabled={busy}>
-                        <Check size={14} />
+                      <button type="button" className="btn btn-primary issue-approve" onClick={approve} disabled={busy}>
+                        <Check size={15} />
                         {' '}
                         {busy ? t('wh.saving') : t('issue.approve')}
                       </button>

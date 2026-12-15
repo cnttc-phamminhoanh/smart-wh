@@ -14,20 +14,33 @@ import { query } from './db.mjs';
 const PREFIX = 'WLAGI';
 const RELEASED = '已下达';
 const LINE_READY = '已下达';
-const SYNC_DAYS = 2;
-const SYNC_LIMIT = 500;
+const SYNC_LIMIT = 800;
 const SYNC_GAP_MS = 45_000;
 
 let lastSync = 0;
 
 const keyOf = (sheetNo) => String(sheetNo ?? '').trim();
 
-/** Đồng bộ phiếu mới: thêm những phiếu đã ra lệnh mà ứng dụng chưa biết. */
+/**
+ * Đồng bộ phiếu mới: lấy các phiếu đã ra lệnh mà ERP còn ghi là CHƯA duyệt
+ * (scm_out1.sheet_sta khác '1') và ứng dụng chưa biết.
+ * Phiếu nào bên ERP đã duyệt rồi thì bỏ khỏi danh sách chờ (nếu còn treo ở app).
+ */
 export const syncIssueNotices = async ({ force = false } = {}) => {
   const now = Date.now();
   if (!force && now - lastSync < SYNC_GAP_MS) return { skipped: true, added: 0 };
   lastSync = now;
   try {
+    /* ERP duyệt xong (sheet_sta = '1') thì thông báo chờ duyệt ở app không còn cần nữa */
+    await query(`
+      DELETE n
+      FROM swh.issue_notice n
+      WHERE n.status = 'new'
+        AND EXISTS (
+          SELECT 1 FROM dbo.scm_out1 h WITH (NOLOCK)
+          WHERE h.sheet_no = n.sheet_no AND ISNULL(h.sheet_sta, '') = '1'
+        )`);
+
     const rows = await query(`
       INSERT INTO swh.issue_notice (sheet_no, sheet_type, status, notified_at)
       OUTPUT INSERTED.sheet_no
@@ -35,14 +48,14 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
       FROM dbo.scm_out1 h WITH (NOLOCK)
       WHERE LEFT(h.sheet_no, 5) = @prefix
         AND h.rem LIKE @released
-        AND h.sheet_date >= DATEADD(day, -@days, GETDATE())
+        AND ISNULL(h.sheet_sta, '') <> '1'
         AND NOT EXISTS (SELECT 1 FROM swh.issue_notice n WHERE n.sheet_no = h.sheet_no)
         AND NOT EXISTS (
           SELECT 1 FROM dbo.scm_out2 d WITH (NOLOCK)
           WHERE d.sheet_no = h.sheet_no AND ISNULL(d.project_no, '') <> @ready
         )
       ORDER BY h.sheet_date DESC`,
-    { limit: SYNC_LIMIT, prefix: PREFIX, released: `${RELEASED}%`, days: SYNC_DAYS, ready: LINE_READY });
+    { limit: SYNC_LIMIT, prefix: PREFIX, released: `${RELEASED}%`, ready: LINE_READY });
     return { skipped: false, added: rows.length };
   } catch (error) {
     /* Thiếu quyền / ERP bận thì thôi, lần sau đồng bộ tiếp — không chặn màn hình */
@@ -98,13 +111,17 @@ export const listIssues = async ({
   const rows = await query(`
     SELECT n.sheet_no, n.status, n.notified_at, n.seen_at, n.acted_by, n.acted_at, n.note,
            h.sheet_date, h.rem, h.create_user, e.emp_name AS created_by_name,
-           l.line_count, l.mat_count, l.qty_sum, l.unit_first, l.unit_count
+           l.line_count, l.mat_count, l.mat_first, l.lot_count, l.lot_first,
+           l.qty_sum, l.unit_first, l.unit_count
     FROM swh.issue_notice n
     LEFT JOIN dbo.scm_out1 h WITH (NOLOCK) ON h.sheet_no = n.sheet_no
     LEFT JOIN dbo.bas_emp e WITH (NOLOCK) ON e.emp_no = h.create_user
     CROSS APPLY (
       SELECT COUNT(*) AS line_count,
              COUNT(DISTINCT d.goods_no) AS mat_count,
+             MIN(d.goods_no) AS mat_first,
+             COUNT(DISTINCT d.made_lot) AS lot_count,
+             MIN(d.made_lot) AS lot_first,
              SUM(CAST(d.sheet_qty AS decimal(18, 4))) AS qty_sum,
              MIN(d.unit_no) AS unit_first,
              COUNT(DISTINCT d.unit_no) AS unit_count
@@ -133,6 +150,9 @@ export const listIssues = async ({
       created_by_name: row.created_by_name ?? '',
       line_count: Number(row.line_count) || 0,
       mat_count: Number(row.mat_count) || 0,
+      mat_first: row.mat_first ?? '',
+      lot_count: Number(row.lot_count) || 0,
+      lot_first: row.lot_first ?? '',
       qty_sum: row.qty_sum === null ? null : Number(row.qty_sum),
       unit_first: row.unit_first ?? '',
       unit_count: Number(row.unit_count) || 1,

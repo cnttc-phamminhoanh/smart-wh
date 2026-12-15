@@ -20,6 +20,9 @@ const KPI_DETAIL_IDS = ['stock', 'early', 'aged', 'fail', 'incoming'];
 /** Sáu thẻ KPI lấy số thật từ ERP/BI. */
 const KPI_LIVE_IDS = ['empty', 'stock', 'early', 'aged', 'fail', 'incoming'];
 
+/* Thứ tự hiển thị các thẻ trên dashboard: "giao sớm" đứng trước "tổng giá trị tồn kho". */
+const KPI_ORDER = ['empty', 'early', 'stock', 'aged', 'fail', 'incoming'];
+
 /** Cột của bảng chi tiết: mỗi thẻ có bộ cột riêng, đúng những gì nguồn dữ liệu của thẻ
     có thể trả về. Rộng cố định theo px để tiêu đề luôn nằm gọn 1 dòng, riêng cột
     "Mã & tên hàng" co giãn theo chỗ trống. Bảng tự cuộn ngang khi cửa sổ hẹp. */
@@ -129,7 +132,9 @@ const useHoverTip = ({ showDelay = 0, hideDelay = 110 } = {}) => {
   return [tip, show, hide];
 };
 
-/** Nhãn tháng trong dữ liệu Excel là "Tháng 10" — đổi theo ngôn ngữ đang xem. */
+/** Ba chữ cái đầu của tháng theo tiếng Anh, dùng cho khung tháng của vòng tròn tồn kho. */
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
 const toMonthName = (raw, t, lang) => {
   const digits = String(raw ?? '').match(/\d+/)?.[0];
   if (!digits) return raw;
@@ -794,7 +799,7 @@ const StockPieList = memo(function StockPieList({
           <div className="db-pie-tip-months">
             {tip.months.map((usd, index) => (
               <span className="db-pie-tip-m" key={index} data-zero={usd > 0 ? undefined : 'true'}>
-                <em>{index + 1}</em>
+                <em>{MONTH_SHORT[index] ?? index + 1}</em>
                 <i>
                   <i style={{ width: `${usd > 0 ? Math.max(4, (usd / tip.max) * 100) : 0}%`, background: tip.color }} />
                 </i>
@@ -1008,6 +1013,16 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
 
   const yearGroup = yearPick?.group ?? '';
 
+  /* Sắp lại thứ tự thẻ theo KPI_ORDER; dữ liệu gốc trong file JSON giữ nguyên. */
+  const kpiCards = useMemo(() => {
+    const list = data?.kpis ?? [];
+    const rank = (id) => {
+      const at = KPI_ORDER.indexOf(id);
+      return at < 0 ? KPI_ORDER.length : at;
+    };
+    return [...list].sort((a, b) => rank(a.id) - rank(b.id));
+  }, [data?.kpis]);
+
   const kpiText = (kpi) => {
     if (kpi.money) return `$${formatNumber(Math.round(kpi.value))}`;
     return formatNumber(Math.round(kpi.value));
@@ -1067,7 +1082,9 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
       {error && <div className="db-error">{t('db.error')} <span>{error}</span></div>}
 
       <div className="db-kpis">
-        {(data?.kpis ?? Array.from({ length: 6 }, (_, index) => ({ id: `s${index}` }))).map((kpi) => {
+        {(kpiCards.length
+          ? kpiCards
+          : Array.from({ length: 6 }, (_, index) => ({ id: `s${index}` }))).map((kpi) => {
           const Icon = KPI_ICON[kpi.id] ?? Package;
           /* Bốn thẻ tiền / số lô: số lấy từ ERP, bấm vào là mở bảng chi tiết ngay dưới. */
           const liveValue = kpiSum && KPI_LIVE_IDS.includes(kpi.id) ? kpiSum[kpi.id] : null;
@@ -1123,8 +1140,8 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
             <h3>{t('db.chart.receipts')}</h3>
             <div className="db-legend">
               <span><i style={{ background: '#b28ce9' }} />{t('db.legend.total')}</span>
-              <span><i style={{ background: '#ff9f43' }} />{t('db.legend.early')}</span>
-              <span><i style={{ background: '#ffb0c6' }} />{t('db.legend.late')}</span>
+              <span><i style={{ background: '#ffb0c6' }} />{t('db.legend.early')}</span>
+              <span><i style={{ background: '#ff9f43' }} />{t('db.legend.late')}</span>
             </div>
           </header>
           {receipts.length === 0 ? (
@@ -1183,12 +1200,12 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                     <strong>{toMonthName(barTip.item.label, t, lang)}</strong>
                     <span><i style={{ background: '#b28ce9' }} />{t('db.legend.total')}<b>{formatNumber(barTip.item.total)}</b></span>
                     <span>
-                      <i style={{ background: '#ff9f43' }} />{t('db.legend.early')}
+                      <i style={{ background: '#ffb0c6' }} />{t('db.legend.early')}
                       <b>{formatNumber(barTip.item.early)}</b>
                       <em>{Math.round((barTip.item.early / Math.max(barTip.item.total, 1)) * 100)}%</em>
                     </span>
                     <span>
-                      <i style={{ background: '#ffb0c6' }} />{t('db.legend.late')}
+                      <i style={{ background: '#ff9f43' }} />{t('db.legend.late')}
                       <b>{formatNumber(barTip.item.late)}</b>
                       <em>{Math.round((barTip.item.late / Math.max(barTip.item.total, 1)) * 100)}%</em>
                     </span>

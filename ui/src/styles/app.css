@@ -1380,7 +1380,7 @@
   z-index:2;
   background:#fbf6ff;
   border-bottom:1px solid var(--line-strong);
-  padding:8px;
+  padding:9px 10px;
   text-align:left;
   font-size:11px;
   font-weight:800;
@@ -1390,7 +1390,10 @@
   white-space:normal;
   overflow:hidden;
   line-height:1.3;
-  vertical-align:bottom;
+  vertical-align:middle;
+}
+.po-table thead th.num {
+  text-align:right;
 }
 .po-table thead th.num-head {
   text-align:right;
@@ -6579,9 +6582,6 @@ button.pk-date:hover {
 .db-kpi[data-tone=fail] svg,.db-kpi[data-tone=fail] .db-kpi-value {
   color:var(--amber-ink);
 }
-.db-kpi[data-tone=fail] .db-kpi-note {
-  color:#9a6a35;
-}
 .db-kpi[data-tone=incoming] {
   background:linear-gradient(180deg,var(--slate-soft) 0%,#fff 62%);
   border-color:#dbe3f1;
@@ -6706,10 +6706,10 @@ button.pk-date:hover {
   background:linear-gradient(180deg,#cdb6f3,#b28ce9);
 }
 .db-bar.is-early {
-  background:linear-gradient(180deg,#ffc078,#ff9f43);
+  background:linear-gradient(180deg,#ffc2d4,#ff9dbb);
 }
 .db-bar.is-late {
-  background:linear-gradient(180deg,#ffc2d4,#ff9dbb);
+  background:linear-gradient(180deg,#ffc078,#ff9f43);
 }
 .db-bar.is-gap {
   background:linear-gradient(180deg,#ffd08a,#ffb84d);
@@ -7044,7 +7044,7 @@ button.pk-date:hover {
 }
 .db-pie-tip-m {
   display:grid;
-  grid-template-columns:13px 1fr auto;
+  grid-template-columns:22px 1fr auto;
   align-items:center;
   gap:5px;
   font-size:9.5px;
@@ -7302,7 +7302,7 @@ button.pk-date:hover {
   border-bottom:1px solid var(--line);
   white-space:normal;
   line-height:1.25;
-  vertical-align:bottom;
+  vertical-align:middle;
   overflow:hidden;
 }
 .db-table thead th.is-num {
@@ -7426,12 +7426,12 @@ button.pk-date:hover {
   color:var(--muted);
 }
 .db-gap.is-early {
-  background:var(--mint-soft);
-  color:var(--mint-ink);
-}
-.db-gap.is-late {
   background:var(--coral-soft);
   color:var(--coral-ink);
+}
+.db-gap.is-late {
+  background:var(--amber-soft);
+  color:var(--amber-ink);
 }
 .db-pill {
   display:inline-block;
@@ -7442,12 +7442,12 @@ button.pk-date:hover {
   white-space:nowrap;
 }
 .db-pill.is-early {
-  color:var(--mint-ink);
-  background:var(--mint-soft);
-}
-.db-pill.is-late {
   color:var(--coral-ink);
   background:var(--coral-soft);
+}
+.db-pill.is-late {
+  color:var(--amber-ink);
+  background:var(--amber-soft);
 }
 .db-pill.is-ontime {
   color:var(--sky-ink);
@@ -8905,83 +8905,268 @@ button.pk-date:hover {
 }
 .app-tab[data-on="true"] .app-tab-count { background:#fff; color:#c2410c; }
 
-.issue-page { display:flex; flex-direction:column; gap:10px; }
-.issue-search {
-  display:inline-flex; align-items:center; gap:6px;
-  height:30px; padding:0 9px; border:1px solid var(--line);
-  border-radius:8px; background:#fff; color:var(--muted);
-}
-.issue-search input {
-  width:240px; border:0; outline:none; background:transparent;
-  font-size:13px; color:var(--ink);
-}
-.issue-filters { display:flex; flex-wrap:wrap; gap:8px; }
-.issue-chip {
-  display:inline-flex; align-items:center; gap:6px;
-  height:28px; padding:0 12px; border:1px solid var(--line);
-  border-radius:999px; background:#fff; color:var(--ink);
-  font-size:12px; font-weight:600; cursor:pointer;
-}
-.issue-chip:hover { border-color:var(--brand); }
-.issue-chip[data-on="true"] { background:var(--brand); border-color:var(--brand); color:#fff; }
-.issue-chip b {
-  display:inline-flex; align-items:center; justify-content:center;
-  min-width:18px; height:16px; padding:0 5px; border-radius:999px;
-  background:rgba(255,255,255,.24); font-size:10px; font-weight:800;
-}
-.issue-chip[data-on="false"] b { background:#f1f3f5; color:var(--muted); }
+.issue-page { display:flex; flex-direction:column; gap:10px; flex:1; min-height:0; }
+.issue-search { width:240px; flex:0 1 240px; }
+.issue-page > .table-card { flex:1; min-height:0; }
 
+/* Bộ lọc trạng thái dạng viên thuốc phân đoạn */
+.issue-seg {
+  display:inline-flex;
+  align-items:center;
+  gap:2px;
+  padding:3px;
+  border-radius:999px;
+  background:#f8f3fc;
+  border:1px solid var(--line);
+}
+.issue-seg-btn {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  height:30px;
+  padding:0 13px;
+  border:0;
+  border-radius:999px;
+  background:transparent;
+  color:var(--ink-2);
+  font-family:inherit;
+  font-size:12px;
+  font-weight:700;
+  white-space:nowrap;
+  cursor:pointer;
+  transition:background .15s ease,color .15s ease,box-shadow .15s ease;
+}
+.issue-seg-btn:hover { background:#fff; color:var(--brand-ink); }
+.issue-seg-btn[data-on="true"] {
+  background:var(--grad-brand);
+  color:#fff;
+  box-shadow:0 8px 16px -10px #ff7aa8cc;
+}
+.issue-seg-btn b {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-width:18px;
+  height:17px;
+  padding:0 5px;
+  border-radius:999px;
+  background:#fff;
+  color:var(--brand-ink);
+  font-size:10px;
+  font-weight:800;
+}
+.issue-seg-btn[data-on="true"] b { background:#ffffff4d; color:#fff; }
+
+/* Danh sách phiếu */
+.issue-table { table-layout:fixed; }
 .issue-table tbody tr { cursor:pointer; }
 .issue-table td { white-space:nowrap; }
-.issue-no { font-family:ui-monospace, Consolas, monospace; font-size:12px; font-weight:700; }
-.issue-act { text-align:right; }
-.issue-link {
-  border:0; background:transparent; color:var(--brand);
-  font-size:12px; font-weight:700; cursor:pointer; padding:4px 6px; border-radius:6px;
+.issue-table tbody tr[data-state="new"] td:first-child { box-shadow:inset 3px 0 0 var(--amber); }
+.issue-table tbody tr[data-state="seen"] td:first-child { box-shadow:inset 3px 0 0 var(--sky); }
+.issue-table tbody tr[data-state="approved"] td:first-child { box-shadow:inset 3px 0 0 var(--mint); }
+.issue-table tbody tr[data-state="rejected"] td:first-child { box-shadow:inset 3px 0 0 var(--coral); }
+.issue-no {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  font-family:var(--mono);
+  font-size:12.5px;
+  font-weight:700;
+  letter-spacing:-.01em;
+  color:var(--ink);
 }
-.issue-link:hover { background:#eef2ff; }
+.issue-go { color:#d5c9e4; flex:none; transition:color .15s ease,transform .15s ease; }
+.issue-table tbody tr:hover .issue-go { color:var(--brand); transform:translateX(2px); }
 .issue-state {
-  display:inline-block; padding:2px 8px; border-radius:999px;
-  font-size:11px; font-weight:700; background:#f1f3f5; color:var(--muted);
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  padding:3px 10px;
+  border-radius:999px;
+  border:1px solid transparent;
+  font-size:11px;
+  font-weight:800;
+  background:#f4f0f8;
+  color:var(--muted);
 }
-.issue-state[data-state="new"] { background:#fff4e6; color:#b45309; }
-.issue-state[data-state="seen"] { background:#e7f5ff; color:#1864ab; }
-.issue-state[data-state="approved"] { background:#ebfbee; color:#2b8a3e; }
-.issue-state[data-state="rejected"] { background:#fff0f0; color:#c92a2a; }
+.issue-state:before {
+  content:"";
+  width:5px;
+  height:5px;
+  border-radius:50%;
+  background:currentColor;
+  opacity:.8;
+  flex:none;
+}
+.issue-state[data-state="new"] { background:var(--amber-soft); color:var(--amber-ink); border-color:#ffe2c4; }
+.issue-state[data-state="seen"] { background:var(--sky-soft); color:var(--sky-ink); border-color:#cfeeff; }
+.issue-state[data-state="approved"] { background:var(--mint-soft); color:var(--mint-ink); border-color:#c4f3e7; }
+.issue-state[data-state="rejected"] { background:var(--coral-soft); color:var(--coral-ink); border-color:#ffd3da; }
+.issue-empty {
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:7px;
+  padding:36px 12px;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:700;
+}
+.issue-empty svg { color:#e6d9f2; }
 .issue-toast {
-  padding:8px 12px; border-radius:8px; background:#ebfbee;
-  color:#2b8a3e; font-size:12px; font-weight:700;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  margin:0 14px 8px;
+  padding:9px 13px;
+  border-radius:12px;
+  background:var(--mint-soft);
+  border:1px solid #c4f3e7;
+  color:var(--mint-ink);
+  font-size:12.5px;
+  font-weight:800;
+  box-shadow:var(--shadow-soft);
 }
 
-.place-modal.is-issue { width:min(980px, 96vw); max-height:88vh; display:flex; flex-direction:column; }
-.issue-detail { display:flex; flex-direction:column; gap:12px; overflow:auto; padding-right:2px; }
-.issue-detail-loading { display:flex; align-items:center; gap:8px; padding:18px 4px; color:var(--muted); font-size:13px; }
-.issue-detail-meta {
-  display:flex; flex-wrap:wrap; gap:8px 22px;
-  padding:10px 12px; border:1px solid var(--line); border-radius:10px; background:#fafbfc;
-  font-size:12px; color:var(--ink);
+/* Popup chi tiết phiếu */
+.place-modal.is-issue { width:min(1040px,96vw); max-height:88vh; display:flex; flex-direction:column; }
+.issue-head {
+  display:flex;
+  align-items:flex-start;
+  justify-content:space-between;
+  gap:16px;
+  padding:15px 18px;
+  background:var(--grad-soft);
+  border-bottom:1px solid var(--line);
+  flex:none;
 }
-.issue-detail-meta span { display:inline-flex; gap:6px; align-items:baseline; }
-.issue-detail-meta em { font-style:normal; font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:.02em; }
-.issue-lines { max-height:46vh; overflow:auto; border:1px solid var(--line); border-radius:10px; }
-.issue-lines .po-table th { position:sticky; top:0; z-index:1; background:#f7f8fa; }
+.issue-head-main { display:flex; align-items:center; gap:12px; min-width:0; }
+.issue-head-icon {
+  width:42px;
+  height:42px;
+  flex:none;
+  display:grid;
+  place-items:center;
+  border-radius:14px;
+  background:#fff;
+  color:var(--brand-ink);
+  box-shadow:var(--shadow-soft);
+}
+.issue-head-text { min-width:0; }
+.issue-head-no {
+  font-family:var(--mono);
+  font-size:19px;
+  font-weight:800;
+  letter-spacing:-.02em;
+  color:var(--ink);
+  line-height:1.2;
+}
+.issue-head-sub {
+  display:flex;
+  flex-wrap:wrap;
+  gap:2px 16px;
+  margin-top:3px;
+  font-size:11.5px;
+  font-weight:700;
+  color:var(--ink-2);
+}
+.issue-head-right { display:inline-flex; align-items:center; gap:8px; flex:none; }
+.issue-detail {
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+  padding:14px 18px 16px;
+  overflow:auto;
+  min-height:0;
+}
+.issue-detail-loading { display:flex; align-items:center; gap:8px; padding:20px; color:var(--muted); font-size:13px; font-weight:700; }
+.issue-facts { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; }
+.issue-fact {
+  padding:8px 11px;
+  border-radius:13px;
+  background:var(--surface-soft);
+  border:1px solid var(--line);
+  min-width:0;
+}
+.issue-fact em {
+  display:block;
+  font-style:normal;
+  font-size:9.5px;
+  font-weight:800;
+  letter-spacing:.05em;
+  text-transform:uppercase;
+  color:var(--muted);
+}
+.issue-fact b {
+  display:block;
+  margin-top:2px;
+  font-size:13px;
+  font-weight:800;
+  color:var(--ink);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.issue-lines {
+  max-height:44vh;
+  overflow:auto;
+  border:1px solid var(--line);
+  border-radius:14px;
+}
+.issue-lines .po-table th { position:sticky; top:0; z-index:1; background:#fbf7ff; }
 .issue-lines .po-table td { white-space:nowrap; }
 .issue-lines .issue-name { max-width:320px; overflow:hidden; text-overflow:ellipsis; }
-.issue-detail-foot { display:flex; gap:10px; align-items:center; justify-content:flex-end; }
-.issue-note {
-  flex:1 1 auto; height:34px; padding:0 10px; border:1px solid var(--line);
-  border-radius:8px; font-size:13px; outline:none;
+.issue-mat {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  font-family:var(--mono);
+  font-size:11.5px;
+  font-weight:700;
+  padding:2px 7px;
+  border-radius:8px;
+  background:var(--violet-soft);
+  color:var(--violet-ink);
 }
-.issue-note:focus { border-color:var(--brand); }
-.issue-done { display:inline-flex; align-items:center; gap:6px; color:#2b8a3e; font-size:12px; font-weight:700; }
+.issue-mat i { font-style:normal; font-size:10px; font-weight:800; opacity:.7; }
+.issue-lots { font-weight:800; color:var(--ink); font-variant-numeric:tabular-nums; }
+.issue-detail-foot { display:flex; gap:10px; align-items:center; }
+.issue-detail-foot[data-done="true"] { justify-content:flex-end; }
+.issue-note {
+  flex:1 1 auto;
+  min-width:0;
+  height:42px;
+  padding:0 14px;
+  border:1.5px solid var(--line-strong);
+  border-radius:13px;
+  background:#fff;
+  font-size:13px;
+  color:var(--ink);
+  outline:none;
+  transition:border-color .15s ease,box-shadow .15s ease;
+}
+.issue-note:focus { border-color:#ffb0cb; box-shadow:0 0 0 4px #ff8fb129; }
+.issue-approve { height:42px; padding:0 20px; border-radius:13px; font-weight:800; }
+.issue-done {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  padding:9px 14px;
+  border-radius:13px;
+  background:var(--mint-soft);
+  border:1px solid #c4f3e7;
+  color:var(--mint-ink);
+  font-size:12.5px;
+  font-weight:800;
+  font-style:normal;
+}
 .foot-page { font-size:12px; color:var(--muted); font-weight:600; }
 .spin { animation: whSpin .9s linear infinite; }
 /* Cột danh sách phiếu: cố định độ rộng để bảng không dãn hết màn hình */
-.issue-table { table-layout:fixed; }
-.issue-table th:nth-child(1), .issue-table td:nth-child(1) { width:186px; }
-.issue-table th:nth-child(2), .issue-table td:nth-child(2) { width:106px; }
-.issue-table th:nth-child(3), .issue-table td:nth-child(3) { width:72px; }
-.issue-table th:nth-child(4), .issue-table td:nth-child(4) { width:86px; }
+.issue-table th:nth-child(1), .issue-table td:nth-child(1) { width:210px; }
+.issue-table th:nth-child(2), .issue-table td:nth-child(2) { width:112px; }
+.issue-table th:nth-child(3), .issue-table td:nth-child(3) { width:180px; }
+.issue-table th:nth-child(4), .issue-table td:nth-child(4) { width:84px; }
 .issue-table th:nth-child(5), .issue-table td:nth-child(5) { width:150px; }
 .issue-lines .po-table { table-layout:fixed; }
 .issue-lines .po-table th:nth-child(1), .issue-lines .po-table td:nth-child(1) { width:44px; }
