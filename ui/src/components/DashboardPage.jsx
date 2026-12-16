@@ -142,16 +142,19 @@ const toMonthName = (raw, t, lang) => {
 };
 
 const DETAIL_COLUMNS = {
+  /* Bảng nằm nửa chiều rộng (~750px) với 10 cột, nên khai báo bề rộng theo px vừa đủ
+     cho từng loại dữ liệu: ngày dd/mm/yyyy, số PO 13 ký tự, pill trạng thái. */
   receipts: [
-    { key: 'style', label: 'db.col.style', width: '9.5%' },
-    { key: 'matType', label: 'db.col.matType', width: '11.5%', wrap: true },
-    { key: 'matNoName', label: 'db.col.matNoName', width: '17.5%', merged: true },
-    { key: 'pmcDate', label: 'db.col.pmc', width: '10%', date: true },
-    { key: 'supplyDate', label: 'db.col.supply', width: '10%', date: true },
-    { key: 'rcvDate', label: 'db.col.rcv', width: '11%', date: true, sub: true },
-    { key: 'po', label: 'db.col.po', width: '14%', po: true },
-    { key: 'gap', label: 'db.col.gap', width: '8%', gap: true, title: 'db.col.gapFull' },
-    { key: 'status', label: 'db.col.status', width: '8.5%', status: true, center: true },
+    { key: 'style', label: 'db.col.style', width: 66 },
+    { key: 'matType', label: 'db.col.matType', width: 58, wrap: true },
+    { key: 'matNoName', label: 'db.col.matNoName', width: 108, merged: true },
+    { key: 'pmcDate', label: 'db.col.pmc', width: 68, date: true },
+    { key: 'supplyDate', label: 'db.col.supply', width: 68, date: true },
+    { key: 'rcvDate', label: 'db.col.rcv', width: 78, date: true, sub: true },
+    { key: 'amount', label: 'db.col.amount', width: 76, num: true, money: true, title: 'db.col.amountFull' },
+    { key: 'po', label: 'db.col.po', width: 108, po: true },
+    { key: 'gap', label: 'db.col.gap', width: 50, gap: true, title: 'db.col.gapFull' },
+    { key: 'status', label: 'db.col.status', width: 72, status: true, center: true },
   ],
   stock: [
     { key: 'style', label: 'db.col.style', width: '12%' },
@@ -175,7 +178,7 @@ const STOCK_COLUMNS_ERP = [
   { key: 'wh', label: 'db.col.wh', width: '7%', plain: true },
   { key: 'poWhDate', label: 'db.col.poWh', width: '13%', date: true },
   { key: 'days', label: 'db.col.days', width: '11%', num: true },
-  { key: 'qty', label: 'db.col.qty', width: '11%', num: true },
+  { key: 'qty', label: 'db.col.qty', width: '11%', num: true, unit: true },
 ];
 
 /**
@@ -232,10 +235,15 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
     if (col.merged) {
       const code = row.matNo || '–';
       const name = row.matName || '–';
+      const reason = String(row.reason ?? '').trim();
       return (
-        <span className="db-cell-stack" title={`${code} — ${name}`}>
+        <span
+          className="db-cell-stack"
+          title={`${code} — ${name}${reason ? ` · ${t('db.reason')}: ${reason}` : ''}`}
+        >
           <b>{code}</b>
           <small>{name}</small>
+          {reason && <em className="db-cell-reason">{reason}</em>}
         </span>
       );
     }
@@ -249,6 +257,33 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         <span className="db-cell-date" title={amount}>
           <span>{text}</span>
           <small>{amount}</small>
+        </span>
+      );
+    }
+    if (col.money) {
+      return value === null || value === undefined
+        ? '–'
+        : <span className="db-cell-money">${formatNumber(Math.round(value))}</span>;
+    }
+    /* Tồn kho: "Ngày tồn" kèm tuổi lô ở dòng dưới (tuổi lô tính từ ngày tạo lô). */
+    if (col.num && col.lotAge) {
+      const lot = row.lotAge;
+      return (
+        <span className="db-cell-date db-cell-days" title={`${t('db.col.lotAge')}: ${lot ?? '–'}`}>
+          <span>{value === null || value === undefined ? '–' : formatNumber(value)}</span>
+          {lot !== null && lot !== undefined && (
+            <small>{t('db.lotShort')} {formatNumber(lot)}</small>
+          )}
+        </span>
+      );
+    }
+    /* Tồn kho: số lượng kèm đơn vị ở dòng dưới, in đậm để không bị bỏ qua. */
+    if (col.num && col.unit) {
+      if (value === null || value === undefined) return '–';
+      return (
+        <span className="db-cell-date db-cell-qty">
+          <span>{formatNumber(value)}</span>
+          {row.unit ? <small>{row.unit}</small> : null}
         </span>
       );
     }
@@ -314,7 +349,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
           <thead>
             <tr>
               {columns.map((col) => (
-                <th key={col.key} className={[col.num || col.gap ? 'is-num' : '', col.center ? 'is-mid' : ''].filter(Boolean).join(' ')} title={t(col.title ?? col.label)}>{t(col.label)}</th>
+                <th key={col.key} className={[col.num || col.gap ? 'is-num' : '', col.center ? 'is-mid' : '', col.money ? 'is-money' : '', col.po ? 'is-po' : ''].filter(Boolean).join(' ')} title={t(col.title ?? col.label)}>{t(col.label)}</th>
               ))}
             </tr>
           </thead>
@@ -327,6 +362,8 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
                     className={[
                       col.num || col.gap ? 'is-num' : '',
                       col.center ? 'is-mid' : '',
+                      col.money ? 'is-money' : '',
+                      col.po ? 'is-po' : '',
                       col.key === 'matNo' || col.key === 'style' || col.key === 'matLot' ? 'is-code' : '',
                     ].filter(Boolean).join(' ')}
                   >
@@ -359,6 +396,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
             <span>{t('db.detail.earlyCount')}: <b>{formatNumber(totals.early)}</b></span>
             <span>{t('db.detail.lateCount')}: <b>{formatNumber(totals.late)}</b></span>
             <span>{t('db.detail.gapAvg')}: <b>{formatNumber(totals.gapAvg ?? 0)}</b></span>
+            <span>{t('db.detail.totalAmount')}: <b>${formatNumber(Math.round(totals.amount ?? 0))}</b></span>
           </>
         )}
       </footer>
@@ -845,9 +883,19 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
     return () => controller.abort();
   }, [tick, dataMode]);
 
-  const reload = useCallback((silent = false) => {
+  /* Bấm nút "Tải lại" thì xoá luôn số đã nhớ trên máy chủ rồi nạp lại — nếu không,
+     sửa SQL xong bấm Tải lại vẫn thấy số cũ (máy chủ giữ 10 phút) và tưởng là chưa ăn.
+     Tự làm mới 60 giây một lần thì để "silent" cho khỏi nặng máy chủ ERP. */
+  const reload = useCallback(async (silent = false) => {
     KPI_CACHE.clear();
     silentRef.current = silent;
+    if (!silent) {
+      try {
+        await api.dashboardRefresh();
+      } catch {
+        /* máy chủ không nạp được thì vẫn vẽ lại bằng số đang có */
+      }
+    }
     setTick((value) => value + 1);
   }, []);
 
@@ -1073,7 +1121,7 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
           )}
           <button type="button" className="wh-zbtn is-text" onClick={() => reload()} disabled={loading} data-spin={loading}>
             <RefreshCw size={13} />
-            {t('db.reload')}
+            <span className="wh-zbtn-label">{t('db.reload')}</span>
           </button>
         </div>,
         actionSlot,

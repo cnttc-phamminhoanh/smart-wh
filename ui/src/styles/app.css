@@ -235,6 +235,7 @@
   position:relative;
   display:flex;
   align-items:center;
+  flex-wrap:nowrap;
   gap:12px;
   padding:8px 0;
   background:none;
@@ -246,6 +247,8 @@
   align-items:center;
   gap:10px;
   min-width:0;
+  flex:0 1 auto;
+  overflow:hidden;
 }
 .brand-mark {
   width:40px;
@@ -266,18 +269,26 @@
 }
 .brand-text {
   min-width:0;
+  overflow:hidden;
 }
 .brand-title {
   display:flex;
   align-items:baseline;
+  flex-wrap:nowrap;
   gap:7px;
   font-size:18px;
   font-weight:800;
   letter-spacing:-.02em;
   margin:0;
   line-height:1.15;
+  min-width:0;
+  white-space:nowrap;
 }
 .brand-title span {
+  flex:none;
+  max-width:200px;
+  overflow:hidden;
+  text-overflow:ellipsis;
   font-size:9.5px;
   font-weight:700;
   color:var(--brand-ink);
@@ -344,12 +355,79 @@
   box-shadow:0 2px 8px #8c6ebe29;
   cursor:default;
 }
-@media(max-width:1100px) {
+/* ---------- Header thu gọn dần khi màn hình hẹp ----------
+   Nguyên tắc: chữ dài thì bỏ chữ giữ icon, không đẩy các khối xuống hàng.
+   - <1320px: bỏ dòng phụ dưới tiêu đề
+   - <1240px: tab chỉ còn icon, bỏ nhãn trang (BẢNG ĐIỀU KHIỂN KHO…), bỏ tên nhân viên,
+              nút Tải lại chỉ còn icon
+   - <1000px: thu nhỏ tiêu đề, thu hẹp nút ngôn ngữ, ẩn nhãn "Dữ liệu mẫu"
+   - <820px : chỉ còn logo, không còn chữ thương hiệu */
+@media(max-width:1400px) {
+  /* Tab luôn canh giữa header ở mọi độ rộng (dùng position:absolute ở trên). */
+  /* Nhãn trang ("BẢNG ĐIỀU KHIỂN KHO"…) dài, để lại sẽ bị cắt giữa từ;
+     tab đang mở đã cho biết đang ở trang nào nên bỏ hẳn. */
+  .brand-title span {
+    display:none;
+  }
+  .header-slot .wh-zbtn-label {
+    display:none;
+  }
+  .header-slot .wh-zbtn.is-text {
+    padding:0 8px;
+  }
+}
+@media(max-width:1240px) {
   .app-tab span {
     display:none;
   }
   .app-tab {
     padding:0 9px;
+  }
+  .brand-title span {
+    display:none;
+  }
+  .user-chip-label {
+    display:none;
+  }
+  .user-chip {
+    padding:3px 5px 3px 4px;
+  }
+}
+@media(max-width:1000px) {
+  .brand-title {
+    font-size:15px;
+  }
+  .lang-switch button {
+    min-width:24px;
+    padding:0 5px;
+  }
+  .mode-badge {
+    display:none;
+  }
+}
+@media(max-width:820px) {
+  .app-header {
+    gap:8px;
+  }
+  .app-tab {
+    padding:0 8px;
+  }
+  .brand-mark {
+    width:34px;
+    height:34px;
+  }
+  /* Giữ tên ứng dụng + dòng phụ, chỉ cho dòng phụ rút gọn để không chạm vào tab. */
+  .brand {
+    max-width:230px;
+  }
+  .brand-text {
+    max-width:186px;
+  }
+}
+/* Chỉ khi màn hình thật sự quá hẹp mới bỏ hẳn chữ thương hiệu, tránh chèn lên tab. */
+@media(max-width:700px) {
+  .brand-text {
+    display:none;
   }
 }
 .lang-switch {
@@ -2273,17 +2351,7 @@
     height:auto;
     overflow:visible;
   }
-  .app-header {
-    flex-wrap:wrap;
-  }
-  .header-right {
-    width:100%;
-    justify-content:flex-end;
-    margin-left:0;
-  }
-  .brand-sub {
-    display:none;
-  }
+  /* Header vẫn giữ một hàng: từ 1240px các khối đã chuyển sang icon nên không cần xuống dòng. */
   .filter-row>.search-wrap {
     flex:1 1 100%;
   }
@@ -7329,6 +7397,15 @@ button.pk-date:hover {
 .db-table tbody tr:last-child td {
   border-bottom:0;
 }
+/* Bảng "Chi tiết nhập hàng" có 10 cột trong nửa chiều rộng: chữ nhỏ hơn 0,5px
+   để ngày, số PO và số tiền không bị cắt. */
+.db-table[data-kind="receipts"] {
+  font-size:10px;
+}
+/* Cột hẹp: cho tiêu đề xuống 2 dòng thay vì bị cắt chữ. */
+.db-table[data-kind="receipts"] thead th {
+  white-space:normal;
+}
 .db-table tbody tr:nth-child(2n) td {
   background:#fdfbff;
 }
@@ -7387,9 +7464,38 @@ button.pk-date:hover {
   text-overflow:ellipsis;
   white-space:nowrap;
 }
-.db-muted {
-  color:var(--faint);
+/* Lý do tồn (bảng bi_stock_reason): dòng thứ ba dưới tên hàng, chỉ hiện khi có ghi chú. */
+.db-cell-stack .db-cell-reason {
+  align-self:flex-start;
+  max-width:100%;
+  padding:0 4px;
+  border-radius:4px;
+  background:#fdf1e0;
+  color:#9b5f24;
+  font-size:9px;
+  font-style:normal;
+  font-weight:800;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
 }
+/* Số lượng tồn kèm đơn vị ở dòng dưới, đơn vị in đậm để không bị bỏ qua. */
+.db-cell-qty {
+  align-items:flex-end;
+}
+.db-cell-qty small {
+  font-size:9px;
+  font-weight:900;
+  color:var(--ink-2);
+}
+/* Ngày tồn: tuổi lô hiện ở dòng dưới. */
+.db-cell-days small {
+  font-size:9px;
+  font-weight:900;
+  color:#6e5a92;
+}
+.db-muted {
+  color:var(--faint);}
 .db-cell-clamp {
   display:-webkit-box;
   -webkit-line-clamp:2;
@@ -7413,6 +7519,27 @@ button.pk-date:hover {
   text-overflow:ellipsis;
   white-space:nowrap;
 }
+/* Số lượng nhận + đơn vị nằm dưới ngày nhận tạm: chỉ cần đậm và tối hơn một chút
+   để mắt tách được khỏi ngày tháng, không dùng màu nền. */
+.db-table[data-kind="receipts"] .db-cell-date small {
+  align-self:flex-start;
+  margin-top:1px;
+  padding:0;
+  border-radius:0;
+  background:none;
+  color:var(--ink);
+  font-size:9.5px;
+  font-weight:900;
+  letter-spacing:.01em;
+}
+/* Thành tiền (căn phải) và Số PO (căn trái) đứng cạnh nhau nên phải nới khoảng trống,
+   nếu không hai giá trị dính vào nhau. */
+.db-table[data-kind="receipts"] .is-money {
+  padding-right:12px;
+}
+.db-table[data-kind="receipts"] .is-po {
+  padding-left:10px;
+}
 .db-gap {
   display:inline-block;
   min-width:28px;
@@ -7432,6 +7559,12 @@ button.pk-date:hover {
 .db-gap.is-late {
   background:var(--amber-soft);
   color:var(--amber-ink);
+}
+.db-cell-money {
+  font-weight:800;
+  font-variant-numeric:tabular-nums;
+  color:var(--ink);
+  white-space:nowrap;
 }
 .db-pill {
   display:inline-block;

@@ -105,7 +105,7 @@ export const getDemoKpi = () => {
 
 const FIELD = {
   receipts: ['style', 'matType', 'matNo', 'matName', 'pmcDate', 'supplyDate', 'rcvDate', 'po', 'status', 'gap'],
-  stock: ['style', 'matLot', 'matType', 'matNo', 'matName', 'wh', 'poWhDate', 'days', 'qty'],
+  stock: ['style', 'matLot', 'matType', 'matNo', 'matName', 'unit', 'reason', 'poWhDate', 'days', 'qty'],
 };
 
 /** Tổng của một tập dòng (dùng khi bảng chi tiết đang lọc theo tháng). */
@@ -132,6 +132,7 @@ const totalsOf = (type, rows) => {
     };
   }
   const gaps = rows.map((row) => Number(row.gap)).filter((n) => Number.isFinite(n));
+  const amountSum = rows.reduce((sum, row) => sum + (Number.isFinite(row.amount) ? row.amount : 0), 0);
   return {
     rows: rows.length,
     early: rows.filter((row) => row.status === 'early').length,
@@ -139,6 +140,7 @@ const totalsOf = (type, rows) => {
     earlyValue: gaps.filter((n) => n < 0).reduce((a, b) => a + b, 0),
     gapAvg: gaps.length ? Math.round((gaps.reduce((a, b) => a + b, 0) / gaps.length) * 10) / 10 : 0,
     gapMax: gaps.length ? Math.max(...gaps.map((n) => Math.abs(n))) : 0,
+    amount: Math.round(amountSum * 100) / 100,
   };
 };
 

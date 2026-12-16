@@ -79,6 +79,10 @@ group by
  * Ghi chú khi tích hợp:
  * - Thêm cột `po_no` (o.sheet_no) mà câu gốc không có: bảng chi tiết trên UI có cột PO,
  *   và biểu đồ "PO nhận theo tháng" cần đếm số PO khác nhau nên phải giữ lại khoá này.
+ * - Giữ `sheet_qty` + `unit_no` để hiện số lượng nhận dưới ngày nhập (câu gốc không có).
+ * - Thêm `amount` (Amount USD) đúng công thức quy đổi của khách, kèm 2 join bas_cur_acc.
+ * - Chỉ lấy phiếu tạm nhập / dòng đã xác nhận: n1.sheet_sta = '1' và n.sheet_sta = '1'
+ *   (điều kiện khách bổ sung ở bản mới nhất — nhờ vậy dòng đã điều chỉnh không còn bị cộng).
  * - Không đổi điều kiện lọc nào khác so với câu gốc của khách.
  */
 export const RECEIPT_DETAIL_SQL = `
@@ -96,6 +100,7 @@ select
        when datediff(day, o.del_date, isnull(n1.sheet_date, getdate())) > 0   then N'Trễ'
        else N'Bình thường' end as status,
   datediff(day, p.req_date, n1.sheet_date) as gap_days,
+  n.sheet_qty * n.sheet_pri * c.cur_rate / nullif(c2.cur_rate, 0) as amount,
   o.sheet_no as po_no
 from pur_notice2 n with (nolock)
 inner join pur_notice1 n1 with (nolock) on n1.sheet_no = n.sheet_no
@@ -105,11 +110,16 @@ inner join pur_plan2 p with (nolock) on p.sheet_no = o.plan_no and p.sheet_id = 
 inner join pur_plan1 p1 with (nolock) on p1.sheet_no = p.sheet_no
 inner join bas_goods g with (nolock) on g.goods_no = o.goods_no
 inner join bas_goods_type gt with (nolock) on gt.goods_type = g.goods_type
+left join bas_cur_acc c with (nolock) on c.cur_code = o1.cur_no
+  and c.acc_period = convert(char(6), o1.sheet_date, 112)
+left join bas_cur_acc c2 with (nolock) on c2.cur_code = 'USD'
+  and c2.acc_period = convert(char(6), o1.sheet_date, 112)
 where p.close_sw = 0 and p1.close_sw = 0
   and n1.sheet_date >= DATEADD(MONTH, DATEDIFF(MONTH, 0, GETDATE()) - 5, 0)
   and n1.sheet_date <  DATEADD(MONTH, DATEDIFF(MONTH, 0, GETDATE()) + 1, 0)
   and left(o.goods_no, 2) in ('M1', 'M2', 'M3', 'M4', 'M5', 'M6')
   and n.sheet_no is not null
+  and n1.sheet_sta = '1' and n.sheet_sta = '1'
 `.trim();
 
 /**
@@ -130,11 +140,23 @@ SET NOCOUNT ON;
 DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin;
 
 SELECT st.st_no, st.cust_style, st.made_lot, st.goods_type_desc, st.goods_no, st.goods_name,
-       st.end_qty, st.end_usd, st.stock_in_date
+       st.end_qty, st.end_usd, st.stock_in_date, st.unit_no, st.made_lot_date,
+       CAST(N'' AS nvarchar(300)) AS reason_dl
 INTO #stock
 FROM bi_stock st WITH (NOLOCK)
 WHERE st.st_no IN ('101','122') AND st.end_qty > 0${matGroupsOnly ? `
   AND st.goods_no LIKE 'M[1-6]%'` : ''};
+
+/* "Lý do tồn" (reason_dl) nằm ở bảng bi_stock_reason. Tài khoản ứng dụng chưa được cấp
+   quyền đọc bảng này thì bỏ qua, cột để trống — không làm hỏng cả bảng tồn kho. */
+IF HAS_PERMS_BY_NAME(DB_NAME() + '.dbo.bi_stock_reason', 'OBJECT', 'SELECT') = 1
+BEGIN
+  EXEC sys.sp_executesql N'
+    UPDATE s SET s.reason_dl = LTRIM(RTRIM(ISNULL(r.reason_dl, N'''')))
+    FROM #stock s
+    JOIN dbo.bi_stock_reason r WITH (NOLOCK)
+      ON r.goods_no = s.goods_no AND r.made_lot = s.made_lot';
+END
 
 SELECT goods_no, (ROW_NUMBER() OVER (ORDER BY goods_no) - 1) / 300 AS grp
 INTO #goods
@@ -171,9 +193,13 @@ SELECT s.cust_style          AS style,
        s.goods_no            AS mat_no,
        s.goods_name          AS mat_name,
        s.st_no               AS st_no,
+       s.unit_no             AS unit_no,
        x.wh_date             AS po_wh_date,
        DATEDIFF(DAY, x.wh_date, GETDATE()) AS stock_days,
+       /* Tuổi lô tính từ ngày tạo lô (made_lot_date) — khác ngày nhập kho chính thức. */
+       DATEDIFF(DAY, s.made_lot_date, GETDATE()) AS lot_age_days,
        CASE WHEN x.wh_date < DATEADD(DAY, -30, GETDATE()) THEN 1 ELSE 0 END AS is_aged,
+       s.reason_dl           AS reason_dl,
        s.end_qty             AS stock_qty,
        s.end_usd             AS stock_usd,
        LEFT(s.goods_no, 2)   AS mat_group,
@@ -201,7 +227,8 @@ export const STOCK_DETAIL_SQL = stockLotsSql();
  *
  * 1. empty_slots        : 1.750 ô kệ − số ô kệ đang có hàng (wh_placements, qty > 0)
  * 2. stock_usd          : tổng giá trị tồn 101 + 122 (mọi nhóm hàng, mốc ngày nhập chính thức, 4 năm)
- * 3. early_usd          : giá trị lô về sớm ≥ 7 ngày trong 6 tháng gần nhất (quy USD)
+ * 3. early_usd          : giá trị lô về sớm ≥ 7 ngày trong 6 tháng gần nhất (quy USD,
+ *                         đúng bản SQL khách gửi: mọi nhóm hàng, chỉ lấy phiếu đã xác nhận)
  * 4. stock_usd_over_1m  : phần tồn đã nằm kho > 30 ngày (cùng cách tính với stock_usd)
  * 5. fail_lot_count     : số lô IQC FAIL (kho 154 hiện tại + snapshot tháng trước)
  * 6. due_week_lot_count : số lô dự kiến về trong 7 ngày tới, chưa có phiếu nhận
@@ -273,8 +300,8 @@ SELECT @early_usd = early_usd FROM OPENQUERY([rds], '
   JOIN erp_t8_gi.dbo.pur_plan1   p1 WITH (NOLOCK) ON p1.sheet_no = p.sheet_no
   LEFT JOIN erp_t8_gi.dbo.bas_cur_acc c  WITH (NOLOCK) ON c.cur_code = o1.cur_no AND c.acc_period = CONVERT(CHAR(6), o1.sheet_date, 112)
   LEFT JOIN erp_t8_gi.dbo.bas_cur_acc c2 WITH (NOLOCK) ON c2.cur_code = ''USD'' AND c2.acc_period = CONVERT(CHAR(6), o1.sheet_date, 112)
-  WHERE p.close_sw = 0 AND p1.close_sw = 0 AND o.goods_no LIKE ''M[1-6]%''
-    AND n1.sheet_sta = ''1'' AND n.sheet_sta = ''1'' AND (n.adj_result <> 2 OR n.adj_result IS NULL)
+  WHERE p.close_sw = 0 AND p1.close_sw = 0
+    AND n1.sheet_sta = ''1'' AND n.sheet_sta = ''1''
     AND n1.sheet_date >= DATEADD(MONTH, DATEDIFF(MONTH, 0, GETDATE()) - 5, 0)
     AND n1.sheet_date <  DATEADD(MONTH, DATEDIFF(MONTH, 0, GETDATE()) + 1, 0)
     AND DATEDIFF(DAY, o.del_date, n1.sheet_date) <= -7');
@@ -347,9 +374,8 @@ left join bas_cur_acc c with (nolock) on c.cur_code = o1.cur_no
   and c.acc_period = convert(char(6), o1.sheet_date, 112)
 left join bas_cur_acc c2 with (nolock) on c2.cur_code = 'USD'
   and c2.acc_period = convert(char(6), o1.sheet_date, 112)
-where p.close_sw = 0 and p1.close_sw = 0 and o.goods_no like 'M[1-6]%'
+where p.close_sw = 0 and p1.close_sw = 0
   and n1.sheet_sta = '1' and n.sheet_sta = '1'
-  and (n.adj_result <> 2 or n.adj_result is null)
   and n1.sheet_date >= dateadd(month, datediff(month, 0, getdate()) - 5, 0)
   and n1.sheet_date <  dateadd(month, datediff(month, 0, getdate()) + 1, 0)
   and datediff(day, o.del_date, n1.sheet_date) <= -7

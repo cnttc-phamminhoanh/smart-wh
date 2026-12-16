@@ -27,8 +27,8 @@ import { config, useBiDatabase, useDatabase } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
 import { getWarehouse, normalizeWarehouse, placeEntries, placementsByKey, placementsOfUser, removeEntries, removeOwnPlacements, setSlotFill, WAREHOUSES } from './warehouse.mjs';
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
-import { warmReceipts } from './dashboard-receipts.mjs';
-import { warmStock } from './dashboard-stock.mjs';
+import { warmReceipts, refreshReceipts } from './dashboard-receipts.mjs';
+import { warmStock, refreshStock } from './dashboard-stock.mjs';
 import { getKpiDetail, getKpiSummary } from './kpi.mjs';
 
 /**
@@ -537,6 +537,27 @@ apiRouter.get('/warehouse/:wh', async (req, res, next) => {
     const wh = normalizeWarehouse(req.params.wh);
     const data = await getWarehouse(wh);
     res.json({ ...data, canEdit: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+/* Nút "Tải lại" trên dashboard: xoá số đã nhớ rồi nạp lại từ ERP/BI ngay, thay vì đợi
+   hết hạn 10 phút. Không có bước này thì sau khi sửa SQL, người dùng bấm Tải lại vẫn thấy
+   số cũ và tưởng là chưa ăn. */
+apiRouter.get('/dashboard/refresh', async (req, res, next) => {
+  try {
+    if (!sqlData()) {
+      res.json({ ok: true, demo: true });
+      return;
+    }
+    const settle = (promise) => promise.then(() => true).catch(() => false);
+    const [receipts, stock] = await Promise.all([
+      settle(refreshReceipts()),
+      settle(refreshStock()),
+    ]);
+    refreshKpi();
+    res.json({ ok: receipts && stock, receipts, stock });
   } catch (err) {
     next(err);
   }

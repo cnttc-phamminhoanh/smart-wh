@@ -48,6 +48,13 @@ const normalize = (row) => ({
   days: row.stock_days === null || row.stock_days === undefined
     ? null
     : Math.trunc(toNumber(row.stock_days)),
+  /* Tuổi lô = số ngày kể từ ngày tạo lô (made_lot_date), khác "số ngày tồn" tính từ ngày nhập kho. */
+  lotAge: row.lot_age_days === null || row.lot_age_days === undefined
+    ? null
+    : Math.trunc(toNumber(row.lot_age_days)),
+  /* "Lý do tồn" do bộ phận kho ghi trên bi_stock_reason; chưa được cấp quyền đọc thì rỗng. */
+  reason: String(row.reason_dl ?? '').replace(/\s+/g, ' ').trim(),
+  unit: String(row.unit_no ?? ''),
   /* Cờ "nằm kho hơn 30 ngày" do SQL tính sẵn (chỉ có ở bảng KPI detail). */
   aged: Number(row.is_aged) === 1,
   qty: toNumber(row.stock_qty),

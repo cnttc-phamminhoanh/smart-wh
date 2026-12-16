@@ -154,7 +154,7 @@ export default function IssuePage({ active = true }) {
           data-spin={loading}
         >
           <RefreshCw size={13} />
-          {t('issue.reload')}
+          <span className="wh-zbtn-label">{t('issue.reload')}</span>
         </button>,
         actionSlot,
       )}

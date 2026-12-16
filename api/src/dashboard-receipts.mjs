@@ -64,6 +64,7 @@ const normalize = (row) => ({
   qty: toNumber(row.qty),
   unit: String(row.unit ?? ''),
   gap: toNumber(row.gap_days),
+  amount: toNumber(row.amount),
   status: statusOf(row.status),
 });
 
@@ -122,9 +123,11 @@ export const receiptTotals = (rows) => {
   let gapSum = 0;
   let gapCount = 0;
   let gapMax = 0;
+  let amount = 0;
   rows.forEach((row) => {
     if (row.status === 'early') early += 1;
     if (row.status === 'late') late += 1;
+    if (Number.isFinite(row.amount)) amount += row.amount;
     const gap = Number(row.gap);
     if (!Number.isFinite(gap)) return;
     if (gap < 0) earlyValue += gap;
@@ -139,6 +142,7 @@ export const receiptTotals = (rows) => {
     earlyValue,
     gapAvg: gapCount ? Math.round((gapSum / gapCount) * 10) / 10 : 0,
     gapMax,
+    amount: Math.round(amount * 100) / 100,
   };
 };
 
@@ -162,6 +166,9 @@ const mergeRows = (rows) => {
     const hit = byKey.get(key);
     if (hit) {
       hit.qty = (hit.qty ?? 0) + (row.qty ?? 0);
+      if (row.amount !== null && row.amount !== undefined) {
+        hit.amount = (hit.amount ?? 0) + row.amount;
+      }
       if (!hit.unit) hit.unit = row.unit;
       return;
     }
