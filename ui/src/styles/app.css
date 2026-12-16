@@ -7251,11 +7251,14 @@ button.pk-date:hover {
     grid-template-columns:minmax(0,1fr);
   }
 }
-/* Dưới 1440px, mỗi bảng chỉ còn ~530–690px mà có 9–10 cột: chuyển sang 1 cột
-   (mỗi bảng full chiều rộng) để không bị cắt chữ. */
-@media(max-width:1439px) {
-  .db-tables {
-    grid-template-columns:minmax(0,1fr);
+/* Dưới 1600px, mỗi bảng chỉ còn ~530–660px mà có 8–9 cột: chữ nhỏ lại một chút
+   để hai bảng vẫn nằm cạnh nhau mà không bị cắt. */
+@media(max-width:1599px) {
+  .db-tables .db-table[data-kind="stock"] {
+    font-size:9.4px;
+  }
+  .db-tables .db-table[data-kind="stock"] thead th {
+    font-size:7.4px;
   }
 }
 .db-detail {
@@ -7420,10 +7423,14 @@ button.pk-date:hover {
 .db-table[data-kind="stock"] {
   font-size:10px;
 }
-/* Cột hẹp: cho tiêu đề xuống 2 dòng thay vì bị cắt chữ. */
+/* Hai bảng nhiều cột: tiêu đề luôn nằm 1 hàng (không rớt dòng), chữ nhỏ hơn 0,5px. */
 .db-table[data-kind="receipts"] thead th,
 .db-table[data-kind="stock"] thead th {
-  white-space:normal;
+  white-space:nowrap;
+  font-size:8px;
+  letter-spacing:0;
+  padding-left:4px;
+  padding-right:4px;
 }
 .db-table tbody tr:nth-child(2n) td {
   background:#fdfbff;
@@ -7498,14 +7505,118 @@ button.pk-date:hover {
   text-overflow:ellipsis;
   white-space:nowrap;
 }
-/* Số lượng tồn kèm đơn vị ở dòng dưới, đơn vị in đậm để không bị bỏ qua. */
+/* Số lượng tồn và đơn vị nằm cùng một hàng, đơn vị in đậm để không bị bỏ qua. */
 .db-cell-qty {
-  align-items:flex-end;
+  display:inline-flex;
+  align-items:baseline;
+  gap:3px;
+  justify-content:flex-end;
+  max-width:100%;
+  overflow:hidden;
 }
 .db-cell-qty small {
   font-size:9px;
   font-weight:900;
   color:var(--ink-2);
+}
+/* Cột gộp "Thông tin hàng": mã kiểu / loại vật tư / số lô xếp thành các dòng. */
+.db-cell-info {
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+  min-width:0;
+}
+.db-cell-info b {
+  font-size:9.6px;
+  font-weight:800;
+  color:var(--ink);
+  letter-spacing:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.db-cell-info small {
+  font-size:8.8px;
+  font-weight:700;
+  color:var(--muted);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.db-cell-info em {
+  font-size:8.6px;
+  font-style:normal;
+  font-weight:800;
+  color:#6e5a92;
+  font-variant-numeric:tabular-nums;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+/* Lý do tồn hiện trong cột "Ngày tạo lô" (cùng chỗ với ngày tạo lô / tuổi lô). */
+.db-cell-lotdate {
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+  min-width:0;
+}
+.db-cell-lotdate > span {
+  font-size:10px;
+  font-weight:700;
+  color:var(--ink-2);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.db-cell-lotdate small {
+  font-size:8.6px;
+  font-weight:800;
+  color:#6e5a92;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.db-cell-info .db-cell-reason,
+.db-cell-lotdate .db-cell-reason {
+  align-self:flex-start;
+  max-width:100%;
+  padding:0 4px;
+  border-radius:4px;
+  background:#fdf1e0;
+  color:#9b5f24;
+  font-size:9px;
+  font-style:normal;
+  font-weight:800;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+/* Cột Kho: mã kho kèm tên kho để người dùng hiểu 101 / 122 là kho nào. */
+.db-cell-wh-cell {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-start;
+  gap:1px;
+  min-width:0;
+}
+.db-cell-wh-cell small {
+  font-size:7.6px;
+  font-weight:800;
+  color:var(--ink-2);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  max-width:100%;
+}
+.db-cell-wh-cell em {
+  font-size:8px;
+  font-style:normal;
+  font-weight:700;
+  color:var(--muted);
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  max-width:100%;
 }
 /* Ngày tồn: tuổi lô hiện ở dòng dưới. */
 .db-cell-days small {
@@ -9349,3 +9460,6 @@ button.pk-date:hover {
 .issue-lines .po-table td:nth-child(3) { overflow:hidden; text-overflow:ellipsis; }
 .issue-go { color:#c9c2d4; vertical-align:-1px; margin-left:4px; }
 .issue-table tbody tr:hover .issue-go { color:var(--brand); }
+
+
+

@@ -194,20 +194,24 @@ SELECT s.cust_style          AS style,
        s.goods_name          AS mat_name,
        s.st_no               AS st_no,
        s.unit_no             AS unit_no,
-       x.wh_date             AS po_wh_date,
-       DATEDIFF(DAY, x.wh_date, GETDATE()) AS stock_days,
+       /* Ngày nhập kho chính thức (phiếu nhận mua sớm nhất). Lô chưa có phiếu nhận thì để trống. */
+       p.pin_date            AS po_wh_date,
+       DATEDIFF(DAY, p.pin_date, GETDATE()) AS stock_days,
        /* Tuổi lô tính từ ngày tạo lô (made_lot_date) — khác ngày nhập kho chính thức. */
+       s.made_lot_date       AS lot_date,
        DATEDIFF(DAY, s.made_lot_date, GETDATE()) AS lot_age_days,
-       CASE WHEN x.wh_date < DATEADD(DAY, -30, GETDATE()) THEN 1 ELSE 0 END AS is_aged,
+       CASE WHEN p.pin_date < DATEADD(DAY, -30, GETDATE()) THEN 1 ELSE 0 END AS is_aged,
        s.reason_dl           AS reason_dl,
        s.end_qty             AS stock_qty,
        s.end_usd             AS stock_usd,
        LEFT(s.goods_no, 2)   AS mat_group,
-       YEAR(x.wh_date)       AS wh_year
+       YEAR(p.pin_date)      AS wh_year
 FROM #stock s
 LEFT JOIN #pin p ON p.goods_no = s.goods_no AND p.made_lot = s.made_lot
-CROSS APPLY (SELECT COALESCE(p.pin_date, s.stock_in_date) AS wh_date) x
-WHERE x.wh_date >= DATEFROMPARTS(YEAR(GETDATE()) - ${yearOffset}, 1, 1);
+/* Theo câu SQL gốc: giữ cả lô chưa tìm được ngày nhập kho, và các lô nhập từ
+   ngày 1/1 của (năm nay − yearOffset) trở đi. */
+WHERE p.pin_date IS NULL
+   OR p.pin_date >= DATEFROMPARTS(YEAR(GETDATE()) - ${yearOffset}, 1, 1);
 
 DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin;
 `.trim();

@@ -105,7 +105,7 @@ export const getDemoKpi = () => {
 
 const FIELD = {
   receipts: ['style', 'matType', 'matNo', 'matName', 'pmcDate', 'supplyDate', 'rcvDate', 'po', 'status', 'gap'],
-  stock: ['style', 'matLot', 'matType', 'matNo', 'matName', 'unit', 'reason', 'poWhDate', 'days', 'qty'],
+  stock: ['style', 'matLot', 'matType', 'matNo', 'matName', 'unit', 'reason', 'poWhDate', 'days', 'lotAge', 'lotDate', 'wh', 'qty', 'usd'],
 };
 
 /** Tổng của một tập dòng (dùng khi bảng chi tiết đang lọc theo tháng). */

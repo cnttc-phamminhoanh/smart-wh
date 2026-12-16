@@ -141,19 +141,21 @@ const toMonthName = (raw, t, lang) => {
   return lang === 'zh' ? `${digits}月` : `${t('db.month')} ${digits}`;
 };
 
+/* Diễn giải mã kho trong ERP: tên kho lấy theo ngôn ngữ đang dùng (db.wh.*). */
+const WH_CODES = ['101', '122'];
+
 const DETAIL_COLUMNS = {
   /* Bảng nằm nửa chiều rộng (~750px) với 10 cột. Khai báo theo % để khi cửa sổ hẹp
      (khoảng 1280px) bảng co lại theo khung thay vì bị cắt mất cột cuối. */
   receipts: [
-    { key: 'style', label: 'db.col.style', width: '8.8%' },
-    { key: 'matType', label: 'db.col.matType', width: '7.4%', wrap: true },
-    { key: 'matNoName', label: 'db.col.matNoName', width: '14.5%', merged: true },
+    { key: 'info', label: 'db.col.info', width: '15.2%', info: true },
+    { key: 'matNoName', label: 'db.col.matNoName', width: '13.9%', merged: true },
     { key: 'pmcDate', label: 'db.col.pmc', width: '9.1%', date: true },
     { key: 'supplyDate', label: 'db.col.supply', width: '9.1%', date: true },
     { key: 'rcvDate', label: 'db.col.rcv', width: '10.5%', date: true, sub: true },
     { key: 'amount', label: 'db.col.amount', width: '10.2%', num: true, money: true, title: 'db.col.amountFull' },
     { key: 'po', label: 'db.col.po', width: '14.5%', po: true },
-    { key: 'gap', label: 'db.col.gap', width: '6.4%', gap: true, title: 'db.col.gapFull' },
+    { key: 'gap', label: 'db.col.gap', width: '8%', gap: true, title: 'db.col.gapFull' },
     { key: 'status', label: 'db.col.status', width: '9.5%', status: true, center: true },
   ],
   stock: [
@@ -171,15 +173,15 @@ const DETAIL_COLUMNS = {
    Số lô của ERP dài (ví dụ 250915006-54-G-F189) nên cột Mat Lot. rộng hơn bản Excel.
    Cột Kho cho biết hàng đang nằm ở 101 (kho chính) hay 122 (đã nhận, chưa chuyển sang 101). */
 const STOCK_COLUMNS_ERP = [
-  { key: 'style', label: 'db.col.style', width: '9%' },
-  { key: 'matLot', label: 'db.col.matLot', width: '16%', lot: true },
-  { key: 'matType', label: 'db.col.matType', width: '8%', wrap: true },
-  { key: 'matNoName', label: 'db.col.matNoName', width: '18%', merged: true },
-  { key: 'wh', label: 'db.col.wh', width: '6%', plain: true },
-  { key: 'poWhDate', label: 'db.col.poWh', width: '13%', date: true },
-  { key: 'days', label: 'db.col.days', width: '8%', num: true },
-  { key: 'qty', label: 'db.col.qty', width: '11%', num: true, unit: true },
-  { key: 'usd', label: 'db.col.amount', width: '11%', num: true, money: true, title: 'db.col.amountFull' },
+  { key: 'info', label: 'db.col.info', width: '14%', info: true, lot: true },
+  { key: 'matNoName', label: 'db.col.matNoName', width: '17%', merged: true },
+  { key: 'wh', label: 'db.col.wh', width: '10%', plain: true },
+  { key: 'poWhDate', label: 'db.col.poWh', width: '13.5%', date: true },
+  { key: 'days', label: 'db.col.days', width: '8.5%', num: true },
+  { key: 'qty', label: 'db.col.qty', width: '12%', num: true, unit: true },
+  /* Ngày tạo lô (made_lot_date) nằm giữa SL tồn và Thành tiền; tuổi lô + lý do tồn ở các dòng dưới. */
+  { key: 'lotDate', label: 'db.col.lotDate', width: '12.5%', lotDate: true, title: 'db.col.lotDateFull' },
+  { key: 'usd', label: 'db.col.amount', width: '12.5%', num: true, money: true, title: 'db.col.amountFull' },
 ];
 
 /**
@@ -233,18 +235,30 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
 
   const renderCell = (row, col) => {
     const value = row[col.key];
+    /* Cột gộp "Thông tin hàng": nhập hàng = mã kiểu + loại vật tư,
+       tồn kho = mã kiểu + loại vật tư + số lô (+ lý do tồn). */
+    if (col.info) {
+      const style = row.style || '–';
+      const matType = String(row.matType ?? '').trim();
+      const lot = col.lot ? String(row.matLot ?? '').trim() : '';
+      return (
+        <span
+          className="db-cell-info"
+          title={[style, matType, lot].filter(Boolean).join(' · ')}
+        >
+          <b>{style}</b>
+          {matType && <small>{matType}</small>}
+          {lot && <em>{lot}</em>}
+        </span>
+      );
+    }
     if (col.merged) {
       const code = row.matNo || '–';
       const name = row.matName || '–';
-      const reason = String(row.reason ?? '').trim();
       return (
-        <span
-          className="db-cell-stack"
-          title={`${code} — ${name}${reason ? ` · ${t('db.reason')}: ${reason}` : ''}`}
-        >
+        <span className="db-cell-stack" title={`${code} — ${name}`}>
           <b>{code}</b>
           <small>{name}</small>
-          {reason && <em className="db-cell-reason">{reason}</em>}
         </span>
       );
     }
@@ -266,23 +280,39 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         ? '–'
         : <span className="db-cell-money">${formatNumber(Math.round(value))}</span>;
     }
-    /* Tồn kho: "Ngày tồn" kèm tuổi lô ở dòng dưới (tuổi lô tính từ ngày tạo lô). */
-    if (col.num && col.lotAge) {
-      const lot = row.lotAge;
+    /* Cột "Ngày tạo lô": ngày tạo lô, tuổi lô và lý do tồn nằm chung một cột. */
+    if (col.lotDate) {
+      const dateText = value ? formatDate(value) : '–';
+      const lotAge = row.lotAge;
+      const reason = String(row.reason ?? '').replace(/\s+/g, ' ').trim();
       return (
-        <span className="db-cell-date db-cell-days" title={`${t('db.col.lotAge')}: ${lot ?? '–'}`}>
-          <span>{value === null || value === undefined ? '–' : formatNumber(value)}</span>
-          {lot !== null && lot !== undefined && (
-            <small>{t('db.lotShort')} {formatNumber(lot)}</small>
+        <span
+          className="db-cell-lotdate"
+          title={[dateText, lotAge !== null && lotAge !== undefined ? `${t('db.col.lotAge')}: ${formatNumber(lotAge)}` : '', reason && `${t('db.reason')}: ${reason}`].filter(Boolean).join(' · ')}
+        >
+          <span>{dateText}</span>
+          {lotAge !== null && lotAge !== undefined && (
+            <small>{formatNumber(lotAge)} {t('db.daysUnit')}</small>
           )}
+          {reason && <em className="db-cell-reason">{reason}</em>}
         </span>
       );
     }
-    /* Tồn kho: số lượng kèm đơn vị ở dòng dưới, in đậm để không bị bỏ qua. */
+    /* Tồn kho: "Ngày tồn" (theo ngày nhập kho) và "Tuổi lô" (theo ngày tạo lô) là 2 cột riêng. */
+    if (col.num && col.lotAge) {
+      const lotDate = row.lotDate ? formatDate(row.lotDate) : '';
+      const title = `${t('db.col.lotAge')}${lotDate ? ` · ${t('db.col.lotDate')}: ${lotDate}` : ''}`;
+      return (
+        <span className="db-cell-days" title={title}>
+          {value === null || value === undefined ? '–' : formatNumber(value)}
+        </span>
+      );
+    }
+    /* Tồn kho: số lượng và đơn vị nằm cùng một hàng, in đậm để không bị bỏ qua. */
     if (col.num && col.unit) {
       if (value === null || value === undefined) return '–';
       return (
-        <span className="db-cell-date db-cell-qty">
+        <span className="db-cell-qty">
           <span>{formatNumber(value)}</span>
           {row.unit ? <small>{row.unit}</small> : null}
         </span>
@@ -290,9 +320,14 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
     }
     if (col.num) return value === null || value === undefined ? '–' : formatNumber(value);
     if (col.plain) {
-      return value
-        ? <span className={`db-cell-wh${value === '122' ? ' is-tmp' : ''}`}>{value}</span>
-        : <span className="db-muted">–</span>;
+      if (!value) return <span className="db-muted">–</span>;
+      const name = WH_CODES.includes(String(value)) ? t(`db.wh.${value}`) : '';
+      return (
+        <span className="db-cell-wh-cell" title={name ? `${value} - ${name}` : String(value)}>
+          <b className={`db-cell-wh${value === '122' ? ' is-tmp' : ''}`}>{value}</b>
+          {name && <small>{name}</small>}
+        </span>
+      );
     }
     if (col.gap) {
       if (value === null || value === undefined) return '–';

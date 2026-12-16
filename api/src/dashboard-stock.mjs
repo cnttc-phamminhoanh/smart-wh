@@ -52,6 +52,8 @@ const normalize = (row) => ({
   lotAge: row.lot_age_days === null || row.lot_age_days === undefined
     ? null
     : Math.trunc(toNumber(row.lot_age_days)),
+  /* Ngày tạo lô (Lot Date) — hiện trong chú thích của cột tuổi lô. */
+  lotDate: toDay(row.lot_date),
   /* "Lý do tồn" do bộ phận kho ghi trên bi_stock_reason; chưa được cấp quyền đọc thì rỗng. */
   reason: String(row.reason_dl ?? '').replace(/\s+/g, ' ').trim(),
   unit: String(row.unit_no ?? ''),
