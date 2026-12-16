@@ -142,19 +142,19 @@ const toMonthName = (raw, t, lang) => {
 };
 
 const DETAIL_COLUMNS = {
-  /* Bảng nằm nửa chiều rộng (~750px) với 10 cột, nên khai báo bề rộng theo px vừa đủ
-     cho từng loại dữ liệu: ngày dd/mm/yyyy, số PO 13 ký tự, pill trạng thái. */
+  /* Bảng nằm nửa chiều rộng (~750px) với 10 cột. Khai báo theo % để khi cửa sổ hẹp
+     (khoảng 1280px) bảng co lại theo khung thay vì bị cắt mất cột cuối. */
   receipts: [
-    { key: 'style', label: 'db.col.style', width: 66 },
-    { key: 'matType', label: 'db.col.matType', width: 58, wrap: true },
-    { key: 'matNoName', label: 'db.col.matNoName', width: 108, merged: true },
-    { key: 'pmcDate', label: 'db.col.pmc', width: 68, date: true },
-    { key: 'supplyDate', label: 'db.col.supply', width: 68, date: true },
-    { key: 'rcvDate', label: 'db.col.rcv', width: 78, date: true, sub: true },
-    { key: 'amount', label: 'db.col.amount', width: 76, num: true, money: true, title: 'db.col.amountFull' },
-    { key: 'po', label: 'db.col.po', width: 108, po: true },
-    { key: 'gap', label: 'db.col.gap', width: 50, gap: true, title: 'db.col.gapFull' },
-    { key: 'status', label: 'db.col.status', width: 72, status: true, center: true },
+    { key: 'style', label: 'db.col.style', width: '8.8%' },
+    { key: 'matType', label: 'db.col.matType', width: '7.4%', wrap: true },
+    { key: 'matNoName', label: 'db.col.matNoName', width: '14.5%', merged: true },
+    { key: 'pmcDate', label: 'db.col.pmc', width: '9.1%', date: true },
+    { key: 'supplyDate', label: 'db.col.supply', width: '9.1%', date: true },
+    { key: 'rcvDate', label: 'db.col.rcv', width: '10.5%', date: true, sub: true },
+    { key: 'amount', label: 'db.col.amount', width: '10.2%', num: true, money: true, title: 'db.col.amountFull' },
+    { key: 'po', label: 'db.col.po', width: '14.5%', po: true },
+    { key: 'gap', label: 'db.col.gap', width: '6.4%', gap: true, title: 'db.col.gapFull' },
+    { key: 'status', label: 'db.col.status', width: '9.5%', status: true, center: true },
   ],
   stock: [
     { key: 'style', label: 'db.col.style', width: '12%' },
@@ -171,14 +171,15 @@ const DETAIL_COLUMNS = {
    Số lô của ERP dài (ví dụ 250915006-54-G-F189) nên cột Mat Lot. rộng hơn bản Excel.
    Cột Kho cho biết hàng đang nằm ở 101 (kho chính) hay 122 (đã nhận, chưa chuyển sang 101). */
 const STOCK_COLUMNS_ERP = [
-  { key: 'style', label: 'db.col.style', width: '11%' },
-  { key: 'matLot', label: 'db.col.matLot', width: '17%' },
-  { key: 'matType', label: 'db.col.matType', width: '10%', wrap: true },
-  { key: 'matNoName', label: 'db.col.matNoName', width: '20%', merged: true },
-  { key: 'wh', label: 'db.col.wh', width: '7%', plain: true },
+  { key: 'style', label: 'db.col.style', width: '9%' },
+  { key: 'matLot', label: 'db.col.matLot', width: '16%', lot: true },
+  { key: 'matType', label: 'db.col.matType', width: '8%', wrap: true },
+  { key: 'matNoName', label: 'db.col.matNoName', width: '18%', merged: true },
+  { key: 'wh', label: 'db.col.wh', width: '6%', plain: true },
   { key: 'poWhDate', label: 'db.col.poWh', width: '13%', date: true },
-  { key: 'days', label: 'db.col.days', width: '11%', num: true },
+  { key: 'days', label: 'db.col.days', width: '8%', num: true },
   { key: 'qty', label: 'db.col.qty', width: '11%', num: true, unit: true },
+  { key: 'usd', label: 'db.col.amount', width: '11%', num: true, money: true, title: 'db.col.amountFull' },
 ];
 
 /**
@@ -309,6 +310,8 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         : <span className="db-muted">–</span>;
     }
     if (col.wrap) return <span className="db-cell-clamp" title={value || ''}>{value || '–'}</span>;
+    /* Số lô dài (241001002-1-G-Z261): cho xuống 2 dòng thay vì cắt mất phần đuôi. */
+    if (col.lot) return <span className="db-cell-lot" title={value || ''}>{value || '–'}</span>;
     return <span className="db-cell-long" title={value || ''}>{value || '–'}</span>;
   };
 
@@ -377,7 +380,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         {!state.loading && state.rows.length === 0 && <div className="db-empty">{t('db.detail.empty')}</div>}
       </div>
 
-      <footer className="db-detail-foot">
+      <footer className={isStock ? 'db-detail-foot is-stock' : 'db-detail-foot'}>
         <span className="db-pager">
           <button type="button" onClick={() => setPage((p) => Math.max(1, p - 1))} disabled={page <= 1 || state.loading}>‹</button>
           <em>{page} / {state.pages}</em>
@@ -386,8 +389,8 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         <span className="db-count">{state.loading && !state.rows.length ? '…' : t('db.detail.rows', { n: formatNumber(state.total) })}</span>
         {isStock ? (
           <>
-            <span>{t('db.detail.totalLots')}: <b>{formatNumber(totals.lots)}</b></span>
             <span>{t('db.detail.totalQty')}: <b>{formatNumber(Math.round(totals.qty ?? 0))}</b></span>
+            <span>{t('db.detail.totalAmount')}: <b>${formatNumber(Math.round(totals.usd ?? 0))}</b></span>
             <span>{t('db.detail.daysAvg')}: <b>{formatNumber(totals.daysAvg ?? 0)}</b></span>
             <span>{t('db.detail.daysMax')}: <b>{formatNumber(totals.daysMax ?? 0)}</b></span>
           </>
@@ -796,6 +799,7 @@ const StockPieList = memo(function StockPieList({
                       }}
                     >
                       <i style={{ background: YEAR_COLOR[index % YEAR_COLOR.length] }} />
+                      <span className="db-year-usd">$</span>
                       {formatNumber(Math.round(row.usd))}
                     </button>
                   );

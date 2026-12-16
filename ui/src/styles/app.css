@@ -6923,6 +6923,12 @@ button.pk-date:hover {
 .db-year-btn:hover {
   background:#9678c81f;
 }
+/* Dấu "$" nhỏ trước số tiền để biết con số này tính bằng đô-la, không phải số lượng. */
+.db-year-usd {
+  font-size:9px;
+  font-weight:900;
+  opacity:.75;
+}
 .db-year-btn[data-aged=true] {
   color:#c2611f;
 }
@@ -7245,6 +7251,13 @@ button.pk-date:hover {
     grid-template-columns:minmax(0,1fr);
   }
 }
+/* Dưới 1440px, mỗi bảng chỉ còn ~530–690px mà có 9–10 cột: chuyển sang 1 cột
+   (mỗi bảng full chiều rộng) để không bị cắt chữ. */
+@media(max-width:1439px) {
+  .db-tables {
+    grid-template-columns:minmax(0,1fr);
+  }
+}
 .db-detail {
   flex:none;
   display:flex;
@@ -7402,8 +7415,14 @@ button.pk-date:hover {
 .db-table[data-kind="receipts"] {
   font-size:10px;
 }
+/* Bảng "Chi tiết tồn kho" có 9 cột (đã thêm Thành tiền): giảm nhẹ cỡ chữ để mã lô,
+   mã hàng và số tiền còn đọc được. */
+.db-table[data-kind="stock"] {
+  font-size:10px;
+}
 /* Cột hẹp: cho tiêu đề xuống 2 dòng thay vì bị cắt chữ. */
-.db-table[data-kind="receipts"] thead th {
+.db-table[data-kind="receipts"] thead th,
+.db-table[data-kind="stock"] thead th {
   white-space:normal;
 }
 .db-table tbody tr:nth-child(2n) td {
@@ -7505,6 +7524,16 @@ button.pk-date:hover {
   white-space:normal;
   line-height:1.25;
 }
+/* Số lô: mã khá dài, cho rơi xuống tối đa 2 dòng để không mất phần đuôi. */
+.db-cell-lot {
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  word-break:break-all;
+  white-space:normal;
+  line-height:1.22;
+}
 .db-cell-date {
   display:flex;
   flex-direction:column;
@@ -7602,6 +7631,15 @@ button.pk-date:hover {
 .db-detail-foot b {
   color:var(--ink);
   font-weight:900;
+}
+/* Bảng tồn kho có nhiều chỉ số ở chân bảng: giữ 1 dòng cho gọn. */
+.db-detail-foot.is-stock {
+  flex-wrap:nowrap;
+  gap:4px 8px;
+  font-size:8.8px;
+}
+.db-detail-foot.is-stock > span {
+  white-space:nowrap;
 }
 .db-count {
   font-weight:800;

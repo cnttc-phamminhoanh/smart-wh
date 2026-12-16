@@ -115,8 +115,10 @@ const totalsOf = (type, rows) => {
     let daySum = 0;
     let dayMax = 0;
     let dayCount = 0;
+    let usdSum = 0;
     rows.forEach((row) => {
       qtySum += Number(row.qty) || 0;
+      usdSum += Number(row.usd) || 0;
       if (row.days === null || row.days === undefined) return; /* lô chưa rõ ngày nhập: không tính vào trung bình */
       const days = Number(row.days);
       if (!Number.isFinite(days)) return;
@@ -127,6 +129,7 @@ const totalsOf = (type, rows) => {
     return {
       lots: rows.length,
       qty: qtySum,
+      usd: Math.round(usdSum * 100) / 100,
       daysAvg: dayCount ? Math.round((daySum / dayCount) * 10) / 10 : 0,
       daysMax: dayMax,
     };

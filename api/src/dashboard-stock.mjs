@@ -122,11 +122,13 @@ const monthsFromRows = (rows) => {
 /** Dòng chân bảng chi tiết tồn kho: số lô, tổng số lượng, số ngày tồn trung bình / lớn nhất. */
 const totalsFromRows = (rows) => {
   let qtySum = 0;
+  let usdSum = 0;
   let daySum = 0;
   let dayCount = 0;
   let dayMax = 0;
   rows.forEach((row) => {
     qtySum += row.qty;
+    usdSum += row.usd;
     if (row.days === null) return;
     daySum += row.days;
     dayCount += 1;
@@ -135,6 +137,7 @@ const totalsFromRows = (rows) => {
   return {
     lots: rows.length,
     qty: qtySum,
+    usd: Math.round(usdSum * 100) / 100,
     daysAvg: dayCount ? Math.round((daySum / dayCount) * 10) / 10 : 0,
     daysMax: dayMax,
   };
