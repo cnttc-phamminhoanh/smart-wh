@@ -886,7 +886,6 @@ function FailKpiPanel({ onClose }) {
       role="dialog"
       aria-modal="true"
       aria-label={t('db.kpi.fail')}
-      data-moved={drag.x || drag.y ? 'true' : undefined}
     >
       <div className="po-modal-backdrop" onClick={onClose} aria-hidden="true" />
       <section

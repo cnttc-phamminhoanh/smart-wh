@@ -6700,10 +6700,6 @@ button.pk-date:hover {
   flex:none;
   color:#c7b8da;
 }
-/* Kéo hộp thoại ra chỗ khác thì nền mờ nhạt hẳn, chụp hình thấy rõ cả thẻ lẫn hộp thoại. */
-.db-fail-root[data-moved=true] .po-modal-backdrop {
-  background:#322a3f12;
-}
 .db-fail-top {
   display:grid;
   grid-template-columns:1.05fr 1fr;
