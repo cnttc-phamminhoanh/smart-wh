@@ -6,24 +6,6 @@
  */
 
 /**
- * Ngày nằm trong số lô (yymmdd), dùng chung cho thẻ "lô IQC lỗi".
- * Số lô thường bắt đầu bằng yymmdd; nếu 2 ký tự đầu là 12/02 hoặc ký tự đầu là A/B
- * thì phần ngày dịch sang phải 1 ký tự. Không đọc được ngày thì lot_date = NULL.
- */
-const lotDateApply = (col) => {
-  const plain = `left(${col},2) not in ('12','02') and left(${col},1) not in ('A','B')`;
-  return `
-cross apply (select p = '20'
-  + case when ${plain} then substring(${col},1,2) else substring(${col},2,2) end
-  + case when ${plain} then substring(${col},3,2) else substring(${col},4,2) end
-  + case when ${plain} then substring(${col},5,2) else substring(${col},6,2) end) d
-cross apply (select lot_date = case when len(d.p) = 8 and isdate(d.p) = 1 then convert(date, d.p, 112) end) x`.trim();
-};
-
-/** Lô quá 5 năm coi như đã xử lý xong, không tính vào thẻ lô lỗi. */
-const LOT_MIN_DATE = 'DATEFROMPARTS(YEAR(GETDATE()) - 4, 1, 1)';
-
-/**
  * Câu SQL danh sách PO — 30 ngày trước và 30 ngày sau hôm nay.
  *
  * Bản 12/2026 (theo câu SQL điều chỉnh của khách):
