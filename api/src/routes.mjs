@@ -29,7 +29,7 @@ import { getWarehouse, normalizeWarehouse, placeEntries, placementsByKey, placem
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
 import { warmReceipts, refreshReceipts } from './dashboard-receipts.mjs';
 import { warmStock, refreshStock } from './dashboard-stock.mjs';
-import { getKpiDetail, getKpiSummary } from './kpi.mjs';
+import { getFailPanel, getKpiDetail, getKpiSummary } from './kpi.mjs';
 
 /**
  * Nhóm mã / dãy kệ: đã nối SQL Server và đã tạo bảng swh.* thì đọc từ DB,
@@ -652,6 +652,19 @@ apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {
       page: req.query.page,
       pageSize: req.query.pageSize,
     }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Bảng + biểu đồ của thẻ "Số lô hàng lỗi chưa xử lý" (kho 154). */
+apiRouter.get('/dashboard/kpi/fail', async (req, res, next) => {
+  if (!sqlData()) {
+    res.json({ demo: true, total: 0, amount: 0, noSolution: 0, plan: [], age: [], rows: [] });
+    return;
+  }
+  try {
+    res.json(await getFailPanel());
   } catch (err) {
     next(err);
   }

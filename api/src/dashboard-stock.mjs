@@ -40,8 +40,10 @@ const normalize = (row) => ({
   matType: String(row.mat_type ?? ''),
   matNo: String(row.mat_no ?? ''),
   matName: String(row.mat_name ?? ''),
-  /* po_wh_date = ngày nhập kho chính thức sớm nhất (phiếu nhận mua), rỗng nếu chưa tìm được. */
+  /* po_wh_date = ngày nhập kho chính thức sớm nhất (phiếu nhận mua); lô chưa có phiếu nhận
+     thì lấy ngày nhập kho trong sổ tồn, kèm cờ noPin để giao diện nói rõ. */
   poWhDate: toDay(row.po_wh_date),
+  noPin: Number(row.no_pin) === 1,
   /* Kho đang giữ hàng: 101 (kho chính) hay 122 (đã nhận, chưa chuyển sang 101). */
   wh: String(row.st_no ?? ''),
   /* Lô không có phiếu nhận thì không có số ngày tồn — để trống thay vì hiện 0. */

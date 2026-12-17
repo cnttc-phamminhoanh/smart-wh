@@ -1,16 +1,16 @@
-import { biQuery, query } from './db.mjs';
+import { biQuery, biQueryAll, query } from './db.mjs';
 import {
-  DUE_WEEK_LOTS_SQL, EARLY_LOTS_SQL, FAIL_154_LOTS_SQL, FAIL_SNAPSHOT_LOTS_SQL,
-  KPI_SUMMARY_SQL, goodsNameSql,
+  DUE_WEEK_LOTS_SQL, EARLY_LOTS_SQL, FAIL_PANEL_SQL, KPI_SUMMARY_SQL, goodsNameSql,
 } from './sql-text.mjs';
 import { getAllStockRows } from './dashboard-stock.mjs';
+import { WAREHOUSES, allLocCodes } from './warehouse.mjs';
 
 /**
  * Sáu con số thẻ KPI trên dashboard quản lý kho.
  *
  * Tính bằng đúng câu SQL tổng hợp của khách (KPI_SUMMARY_SQL) — chạy một lần trên máy chủ
  * BI vì ở đó có bảng bi_stock và linked server [rds] trỏ về ERP:
- *  - empty    : ô kệ trống (1.750 ô − số ô đang có hàng)
+ *  - empty    : ô kệ trống (tổng ô kệ theo sơ đồ F3 + F10 − số ô đang có hàng)
  *  - stock    : tổng giá trị tồn kho 101 (USD, mọi nhóm hàng, 4 năm gần nhất)
  *  - early    : giá trị lô về sớm ≥ 7 ngày trong 6 tháng gần nhất
  *  - aged     : phần tồn đã nằm kho hơn 30 ngày
@@ -35,12 +35,39 @@ const isoDate = (value) => {
   return `${value.getUTCFullYear()}-${pad(value.getUTCMonth() + 1)}-${pad(value.getUTCDate())}`;
 };
 
+/** Tổng số ô kệ đếm theo sơ đồ kho thật (F3 + F10) — sơ đồ là nguồn đúng, không dùng số cứng. */
+const totalSlots = () => WAREHOUSES.reduce((sum, wh) => sum + allLocCodes(wh).size, 0);
+
+/** Số ô kệ đang có hàng của từng kho (wh_placements). Lỗi thì coi như chưa ghi nhận. */
+const usedSlotsByWarehouse = async () => {
+  try {
+    const rows = await query(`
+      SELECT warehouse, COUNT(DISTINCT loc) AS used
+      FROM swh.wh_placements WITH (NOLOCK)
+      WHERE qty > 0
+      GROUP BY warehouse`);
+    const map = new Map();
+    rows.forEach((row) => map.set(String(row.warehouse ?? '').toUpperCase(), Number(row.used) || 0));
+    return map;
+  } catch {
+    return new Map();
+  }
+};
+
 /** Sáu con số trên thẻ KPI, lấy từ câu SQL tổng hợp của khách. */
 export const getKpiSummary = async () => {
-  const rows = await biQuery(KPI_SUMMARY_SQL);
+  const [rows, used] = await Promise.all([biQuery(KPI_SUMMARY_SQL), usedSlotsByWarehouse()]);
   const row = rows[0] ?? {};
+  const occupied = Number(row.occupied_slots ?? 0);
   return {
-    empty: Number(row.empty_slots ?? 0),
+    empty: Math.max(0, totalSlots() - occupied),
+    /* Từng kho: tổng ô kệ theo sơ đồ + số ô đang có hàng, để thẻ theo dõi được riêng F3 / F10. */
+    slots: WAREHOUSES.map((code) => ({
+      code,
+      total: allLocCodes(code).size,
+      used: used.get(String(code).toUpperCase()) ?? 0,
+    })),
+    occupied,
     stock: round2(row.stock_usd),
     early: round2(row.early_usd),
     aged: round2(row.stock_usd_over_1m),
@@ -134,43 +161,74 @@ const fillNames = async (rows) => {
   return rows;
 };
 
-const loadFail = async () => {
-  const [from154, snapshot] = await Promise.all([
-    biQuery(FAIL_154_LOTS_SQL),
-    biQuery(FAIL_SNAPSHOT_LOTS_SQL),
-  ]);
-  const byPair = new Map();
-  const key = (matNo, matLot) => `${matNo}|${matLot}`;
+/* Thứ tự nhóm tuổi tồn kho của hàng lỗi — dùng khoá dịch ở giao diện. */
+const AGE_KEYS = { 1: 'over3m', 2: 'm1to3', 3: 'over15d', 4: 'under15d', 5: 'total' };
 
-  snapshot.forEach((row) => {
-    const matNo = String(row.mat_no ?? '');
-    const matLot = String(row.mat_lot ?? '');
-    byPair.set(key(matNo, matLot), {
-      matNo,
-      matLot,
-      matName: String(row.mat_name ?? ''),
-      qty: num(row.qty),
-      source: 'snapshot',
-    });
-  });
-  from154.forEach((row) => {
-    const matNo = String(row.mat_no ?? '');
-    const matLot = String(row.mat_lot ?? '');
-    const cur = byPair.get(key(matNo, matLot));
-    if (cur) {
-      /* Lô vừa còn ở 154 vừa có trong snapshot: hiện số lượng kho 154, ghi rõ 2 nguồn. */
-      byPair.set(key(matNo, matLot), { ...cur, qty: num(row.qty), source: 'both' });
-      return;
-    }
-    byPair.set(key(matNo, matLot), { matNo, matLot, matName: '', qty: num(row.qty), source: '154' });
-  });
+/*
+ * 6 nhóm giải pháp xử lý hàng lỗi: giao diện dịch theo khoá nên mỗi ngôn ngữ hiện đúng
+ * tên của mình, không phải đọc chuỗi "Anh / Trung" gộp sẵn trong database.
+ * Thứ tự này khớp đúng VALUES trong FAIL_PANEL_SQL.
+ */
+const PLAN_KEYS = { 1: 'aod', 2: 'rework', 3: 'replaced', 4: 'return', 5: 'scrap', 6: 'none' };
 
-  const rows = [...byPair.values()];
-  await fillNames(rows);
-  return rows.sort((a, b) => (a.matNo === b.matNo
-    ? (a.matLot < b.matLot ? -1 : 1)
-    : (a.matNo < b.matNo ? -1 : 1)));
+/* Từ khoá nhận diện nhóm giải pháp của từng lô — giữ y như điều kiện LIKE trong SQL. */
+const SOLUTION_MATCHERS = [
+  ['aod', /aod/i],
+  ['rework', /rework/i],
+  ['replaced', /replaced/i],
+  ['return', /return to vendor/i],
+  ['scrap', /scrap/i],
+  ['none', /not yet/i],
+];
+const solutionKeyOf = (text) => {
+  const value = String(text ?? '').trim();
+  if (!value) return 'none';
+  const hit = SOLUTION_MATCHERS.find(([, pattern]) => pattern.test(value));
+  return hit ? hit[0] : '';
 };
+
+/**
+ * Bảng + biểu đồ của thẻ "Số lô hàng lỗi chưa xử lý" — đúng câu SQL mới của khách (kho 154):
+ * kế hoạch xử lý theo từng giải pháp, cảnh báo tuổi tồn kho, và danh sách chi tiết từng lô.
+ * Một câu SQL trả 4 bảng nên phần nặng (đọc phiếu nhận bên ERP) chỉ chạy một lần.
+ */
+const loadFailPanel = async () => {
+  const [planSet, ageSet, detailSet, countSet] = await biQueryAll(FAIL_PANEL_SQL);
+  return {
+    /* Tổng số lô lấy từ chính câu SQL này để thẻ, biểu đồ và bảng luôn bằng nhau. */
+    total: Number(countSet?.[0]?.lots ?? 0),
+    noSolution: Number(countSet?.[0]?.no_solution ?? 0),
+    plan: (planSet ?? []).map((row) => ({
+      sortNo: Number(row.sort_no) || 0,
+      key: PLAN_KEYS[Number(row.sort_no)] ?? '',
+      solution: String(row.solution ?? ''),
+      lots: Number(row.so_lo) || 0,
+    })),
+    age: (ageSet ?? []).map((row) => ({
+      sortNo: Number(row.sort_no) || 0,
+      key: AGE_KEYS[Number(row.sort_no)] ?? '',
+      lots: Number(row.so_lo) || 0,
+    })),
+    rows: (detailSet ?? []).map((row) => ({
+      item: String(row.goods_name ?? ''),
+      matNo: String(row.goods_no ?? ''),
+      matLot: String(row.made_lot ?? ''),
+      date: isoDate(row.stock_date),
+      age: row.age === null || row.age === undefined ? null : Number(row.age),
+      qty: num(row.qty),
+      unit: String(row.unit_no ?? ''),
+      usd: round2(row.end_usd),
+      solution: String(row.solution ?? ''),
+      solutionKey: solutionKeyOf(row.solution),
+      style: String(row.cust_style ?? ''),
+      buyer: String(row.cust_name ?? ''),
+      category: String(row.effect_no ?? ''),
+    })),
+  };
+};
+
+/** Bảng lô lỗi giữ 5 phút trong bộ nhớ, bấm mở/đóng liên tục không phải chờ máy chủ. */
+export const getFailPanel = () => getList('fail-panel', loadFailPanel);
 
 const loadStockLots = async () => {
   const rows = await getAllStockRows();
@@ -181,10 +239,12 @@ const loadStockLots = async () => {
     matNo: row.matNo,
     matName: row.matName,
     whDate: row.poWhDate,
+    noPin: Boolean(row.noPin),
     days: row.days,
     aged: row.aged,
     qty: row.qty,
     usd: row.usd,
+    unit: row.unit ?? '',
   }));
 };
 
@@ -202,7 +262,9 @@ export const getKpiDetail = async ({ kind = 'stock', q = '', page = 1, pageSize 
   } else if (wanted === 'early') {
     rows = await getList('early', loadEarly);
   } else if (wanted === 'fail') {
-    rows = await getList('fail', loadFail);
+    /* Thẻ lô lỗi có khung riêng (biểu đồ + 2 bảng); ở đây chỉ trả danh sách để không vỡ
+       nếu còn chỗ gọi đường cũ. */
+    rows = (await getFailPanel()).rows;
   } else {
     rows = await getList('incoming', loadIncoming);
   }

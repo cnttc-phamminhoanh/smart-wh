@@ -33,7 +33,7 @@ const load = () => {
  * Bỏ danh sách dòng lớn khỏi payload tổng quan — bảng chi tiết tải riêng.
  *
  * Ba phần "PO nhận theo tháng", "Chi tiết nhập hàng" và "Giá trị tồn kho theo năm"
- * lấy thẳng từ ERP; các phần còn lại (GAP ngày, tồn kho chi tiết) vẫn đọc từ file JSON.
+ * lấy thẳng từ ERP; các phần còn lại (tồn kho chi tiết) vẫn đọc từ file JSON.
  * ERP lỗi thì giữ số cũ để dashboard vẫn mở được.
  */
 export const getDashboard = async () => {
@@ -72,15 +72,19 @@ export const getDashboard = async () => {
   }
 
   return {
-    generatedAt: data.generatedAt,
     source: sqlData() ? 'erp' : data.source,
-    subtitle: data.subtitle,
-    kpis: data.kpis,
+    /* Chỉ gửi khung của 6 thẻ (id, nhãn, ghi chú bộ phận, cờ tiền). KHÔNG gửi số dự phòng
+       từ file Excel: số hỏng thì giao diện hiện "—", không bao giờ hiện số mẫu như số thật. */
+    kpis: (data.kpis ?? []).map((kpi) => ({
+      id: kpi.id,
+      label: kpi.label,
+      note: kpi.note ?? '',
+      money: Boolean(kpi.money),
+    })),
     monthlyReceipts,
     stockByYear,
     stockSource,
     stockByMonth,
-    gapDays: data.gapDays,
     receiptDetail,
     stockDetail,
   };

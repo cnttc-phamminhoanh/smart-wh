@@ -76,6 +76,21 @@ export const biQuery = (text, params) => {
   return runOn(getBiPool, text, params);
 };
 
+/**
+ * Như biQuery nhưng trả TẤT CẢ các bảng kết quả (một câu SQL có nhiều SELECT).
+ * Dùng cho script viết sẵn trả nhiều bảng một lượt, khỏi phải chạy lại phần nặng nhiều lần.
+ */
+export const biQueryAll = async (text, params = {}) => {
+  if (!useBiDatabase) throw new Error('Chưa khai báo máy chủ tồn kho (BI_DB_SERVER)');
+  const pool = await getBiPool();
+  const request = pool.request();
+  Object.entries(params).forEach(([key, value]) => {
+    request.input(key, value ?? null);
+  });
+  const result = await request.query(text);
+  return result.recordsets ?? [];
+};
+
 export const pingDatabase = async () => {
   await query('SELECT 1 AS ok');
   return true;

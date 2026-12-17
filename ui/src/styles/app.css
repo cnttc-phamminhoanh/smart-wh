@@ -1581,23 +1581,25 @@
 .po-table .col-check .row-check {
   font-size:12px;
 }
+/* Chip trạng thái trong bảng PO: mọi chip cùng cỡ (21px cao, tối thiểu 72px rộng),
+   chữ 1 hàng, không có chấm tròn bên trong.
+   Font Nunito có phần trên chữ cao hơn phần dưới nên chữ hay bị "trôi" lên;
+   đệm thêm 1px ở trên để chữ nằm đúng giữa chip. */
 .po-table .badge {
+  height:21px;
+  min-width:72px;
+  padding:4px 9px 0;
+  justify-content:center;
   max-width:100%;
-}
-.po-table .badge-text {
-  overflow:visible;
-  text-overflow:clip;
-  white-space:normal;
-  line-height:1.2;
-}
-/* Chip trạng thái gọn hơn trong bảng PO để hàng không bị cao */
-.po-table .badge {
-  padding:3px 8px;
-  gap:5px;
   font-size:10.5px;
   font-weight:700;
 }
-.po-table .badge .dot { width:6px; height:6px; }
+.po-table .badge-text {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  line-height:1.2;
+}
 .col-po {
   width:172px;
 }
@@ -6396,6 +6398,55 @@ button.pk-date:hover {
   color:var(--muted);
   letter-spacing:0;
 }
+/* Chưa lấy được số từ ERP: hiện "—" màu nhạt, không đội lốt số thật. */
+.db-kpi-value[data-nodata="true"] {
+  color:#cbc1dc;
+}
+/* Ngày của lô chưa có phiếu nhận: chữ nhạt + dấu * để phân biệt với ngày phiếu nhận thật. */
+.db-cell-nopin {
+  color:#a08fb8;
+  font-style:italic;
+}
+/* Thẻ "kệ hàng trống": mỗi kho một dòng số riêng, mã kho nằm trong viên nhỏ cho dễ nhận. */
+.db-kpi-split {
+  display:flex;
+  flex-direction:column;
+  gap:4px;
+  width:100%;
+}
+.db-kpi-split-row {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  line-height:1.1;
+}
+.db-kpi-split-code {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-width:29px;
+  height:16px;
+  padding:1px 5px 0;
+  border-radius:5px;
+  background:#e4f7f0;
+  color:var(--mint-ink);
+  font-size:9.5px;
+  font-weight:800;
+  letter-spacing:.03em;
+}
+.db-kpi-split-row b {
+  font-size:17px;
+  font-weight:800;
+  letter-spacing:-.01em;
+  color:var(--mint-ink);
+  font-variant-numeric:tabular-nums;
+}
+.db-kpi-split-row i {
+  font-style:normal;
+  font-size:9px;
+  font-weight:700;
+  color:var(--muted);
+}
 .db-kpi-note {
   margin-top:auto;
   font-size:9px;
@@ -6422,7 +6473,7 @@ button.pk-date:hover {
   vertical-align:1px;
 }
 .db-kpi-modal {
-  width:min(1180px,92vw);
+  width:min(1280px,94vw);
   max-height:calc(100vh - 96px);
   background:#fff;
 }
@@ -6551,6 +6602,16 @@ button.pk-date:hover {
   font-weight:600;
   color:#6c5c86;
 }
+/* Cột SL / ĐVT canh phải sát vạch kẻ nên số cuối dòng dễ dính vào chữ của cột Nguồn:
+   nới thêm hai bên để hai cột tách hẳn ra. */
+/* Cột SL / ĐVT: số + đơn vị canh giữa ô nên tiêu đề (cũng canh giữa) nằm đúng trên
+   khối số liệu, không trôi về sát vạch kẻ bên phải. */
+.db-kpi-table thead th.is-qty,
+.db-kpi-table tbody td.is-qty {
+  padding-left:10px;
+  padding-right:10px;
+}
+.db-kpi-table tbody td.is-src { padding-left:8px; }
 .db-kpi-table tbody td.is-po {
   color:#5f43a8;
 }
@@ -6622,11 +6683,316 @@ button.pk-date:hover {
 .db-kpi-table tbody tr:hover td {
   background:#f7f1ff;
 }
+
+/* ── Hộp thoại "Số lô hàng lỗi chưa xử lý": kế hoạch xử lý + tuổi tồn + bảng chi tiết ── */
+.db-fail-modal .db-kpi-head {
+  padding-bottom:10px;
+}
+.db-fail-top {
+  display:grid;
+  grid-template-columns:1.05fr 1fr;
+  gap:12px;
+  padding:14px 16px 0;
+}
+.db-fail-card {
+  display:flex;
+  flex-direction:column;
+  border:1px solid #eee4f8;
+  border-radius:12px;
+  background:#fff;
+  padding:10px 12px 11px;
+}
+.db-fail-card h4 {
+  margin:0 0 9px;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:10px;
+  font-weight:800;
+  letter-spacing:.07em;
+  text-transform:uppercase;
+  color:#8b7ba3;
+}
+/* Vạch màu nhỏ trước tiêu đề: ô trái là danh sách nhóm (tím), ô phải là cảnh báo tuổi (hổ phách) */
+.db-fail-card h4::before {
+  content:'';
+  flex:none;
+  width:3px;
+  height:10px;
+  border-radius:2px;
+  background:#7b5ea7;
+}
+.db-fail-card[data-panel=age] h4::before {
+  background:#e8a13a;
+}
+/* Mỗi dòng kế hoạch: chấm + tên giải pháp + tỉ lệ + số lô trong viên nhạt.
+   Dùng một tông tím của theme (không dùng màu cảnh báo) để không lẫn với biểu đồ tuổi tồn. */
+.db-fail-plan {
+  list-style:none;
+  margin:0;
+  padding:0;
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+}
+.db-fail-plan-row {
+  --sol-color:#7b5ea7;
+  --sol-tint:#f2ebfd;
+  display:grid;
+  grid-template-columns:21px 1fr 36px 76px;
+  align-items:center;
+  gap:9px;
+  padding:5px 0;
+  border-bottom:1px dashed #f1ebf9;
+}
+.db-fail-plan-row:last-child {
+  border-bottom:none;
+}
+.db-fail-plan-icon {
+  display:grid;
+  place-items:center;
+  width:21px;
+  height:21px;
+  border-radius:6px;
+  background:#f1e9fb;
+  color:#6b4f96;
+}
+.db-fail-plan-name {
+  font-size:11px;
+  color:#3f2d59;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.db-fail-plan-share {
+  font-size:10px;
+  color:#7a6b92;
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+}
+.db-fail-plan-count {
+  display:inline-flex;
+  align-items:baseline;
+  justify-content:center;
+  gap:2px;
+  padding:2.5px 8px;
+  border-radius:999px;
+  background:var(--sol-tint,#f5f1fb);
+}
+.db-fail-plan-count b {
+  font-size:12.2px;
+  font-weight:800;
+  color:var(--sol-color,#6a5585);
+  font-variant-numeric:tabular-nums;
+}
+.db-fail-plan-count i {
+  font-style:normal;
+  font-size:9px;
+  font-weight:700;
+  color:var(--sol-color,#9a8fb3);
+  opacity:.78;
+}
+.db-fail-plan-row.is-skeleton span {
+  display:block;
+  height:9px;
+  border-radius:4px;
+  background:#f3edfa;
+  animation:pulse 1.4s ease-in-out infinite;
+}
+.db-fail-bars {
+  flex:1;
+  display:flex;
+  flex-direction:column;
+  justify-content:flex-start;
+  gap:6px;
+}
+.db-fail-bar {
+  min-height:34px;
+  display:grid;
+  grid-template-columns:88px 1fr 32px 30px 22px;
+  align-items:center;
+  gap:7px;
+}
+.db-fail-bar[data-age=over3m]   { --age-color:#ef4d5e; --age-tint:#fbdde2; }
+.db-fail-bar[data-age=m1to3]    { --age-color:#f07c2b; --age-tint:#ffe6d2; }
+.db-fail-bar[data-age=over15d]  { --age-color:#dfab1c; --age-tint:#fbefc9; }
+.db-fail-bar[data-age=under15d] { --age-color:#4cb884; --age-tint:#dcf4e8; }
+.db-fail-bar-label {
+  display:flex;
+  align-items:center;
+  font-size:10.8px;
+  color:#3f2d59;
+  white-space:nowrap;
+}
+.db-fail-dot {
+  display:inline-block;
+  flex:none;
+  width:6px;
+  height:6px;
+  margin-right:5px;
+  border-radius:50%;
+  background:#c9bfd8;
+}
+.db-fail-dot[data-sol=over3m]   { background:#ef4d5e; }
+.db-fail-dot[data-sol=m1to3]    { background:#f07c2b; }
+.db-fail-dot[data-sol=over15d]  { background:#dfab1c; }
+.db-fail-dot[data-sol=under15d] { background:#4cb884; }
+.db-fail-bar-track {
+  height:19px;
+  border-radius:5px;
+  background:var(--age-tint,#f5f0fb);
+  overflow:hidden;
+  display:flex;
+}
+.db-fail-bar-track[data-total=true] {
+  background:transparent;
+}
+.db-fail-bar-fill {
+  display:block;
+  height:100%;
+  border-radius:5px;
+  background:var(--age-color,#b6a8cc);
+  transition:width .35s ease;
+}
+.db-fail-bar-share {
+  font-size:10px;
+  color:#7a6b92;
+  text-align:right;
+  font-variant-numeric:tabular-nums;
+}
+.db-fail-bar-value {
+  font-size:11.8px;
+  font-weight:800;
+  text-align:right;
+  color:var(--ink);
+  font-variant-numeric:tabular-nums;
+}
+.db-fail-bar-unit {
+  font-style:normal;
+  font-size:9px;
+  white-space:nowrap;
+  color:var(--muted);
+}
+.db-fail-bar[data-total=true] {
+  margin-top:auto;
+  padding-top:7px;
+  border-top:1px solid #eee4f8;
+}
+.db-fail-bar[data-total=true] .db-fail-bar-label {
+  font-weight:800;
+  color:var(--ink);
+}
+.db-fail-bar[data-total=true] .db-fail-bar-value {
+  font-size:14px;
+}
+/* Ô gộp tên hàng + mã hàng và nhãn giải pháp trong bảng chi tiết */
+.db-fail-combo {
+  display:flex;
+  flex-direction:column;
+  gap:1px;
+  min-width:0;
+}
+.db-fail-combo-name {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  color:#3f2d59;
+}
+.db-fail-combo-code {
+  font-size:9.2px;
+  font-weight:800;
+  letter-spacing:-.01em;
+  color:#7b5ea7;
+}
+.db-fail-sol {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  font-size:9.7px;
+  line-height:1.25;
+  white-space:normal;
+  color:#463357;
+}
+.db-fail-sol svg {
+  flex:none;
+  margin-top:1px;
+  color:#7b5ea7;
+}
+.db-fail-sol[data-sol=none] svg {
+  color:#b3a6c6;
+}
+.db-fail-detail {
+  flex:1;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  padding:14px 16px 16px;
+}
+.db-fail-detail h4 {
+  margin:0 0 8px;
+  display:flex;
+  align-items:baseline;
+  gap:6px;
+  font-size:10px;
+  font-weight:800;
+  letter-spacing:.07em;
+  text-transform:uppercase;
+  color:#8b7ba3;
+}
+.db-fail-detail-count {
+  font-size:9.6px;
+  font-weight:600;
+  letter-spacing:0;
+  text-transform:none;
+  color:var(--muted);
+}
+.db-fail-detail-body {
+  flex:1;
+  min-height:0;
+  overflow:auto;
+  border-top:1px solid #f1ebf9;
+}
+.db-fail-table {
+  table-layout:fixed;
+  width:100%;
+}
+.db-fail-table thead th {
+  position:sticky;
+  top:0;
+  z-index:1;
+  background:#fbf8ff;
+  font-size:9.2px;
+  padding:7px 6px;
+}
+.db-fail-table tbody td {
+  font-size:10.4px;
+  padding:6px 6px;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.db-fail-table tbody td.is-code {
+  font-weight:800;
+  letter-spacing:-.01em;
+}
+.db-fail-table tbody td.is-code,
+.db-fail-table tbody td.is-date {
+  white-space:nowrap;
+}
+.db-fail-table tbody td .db-kpi-pill {
+  min-width:32px;
+  font-size:9.6px;
+  padding:2px 6px;
+}
+.db-fail-table .db-kpi-pill[data-tone=ok] {
+  background:#e7f7f0;
+  color:#14795a;
+}
 .db-kpi[data-tone=empty] {
   background:linear-gradient(180deg,#f1fdf9,#fff 62%);
   border-color:#d2efe6;
 }
-.db-kpi[data-tone=empty] svg,.db-kpi[data-tone=empty] .db-kpi-value {
+.db-kpi[data-tone=empty] svg,.db-kpi[data-tone=empty] .db-kpi-value,.db-kpi[data-tone=empty] .db-kpi-split-row b {
   color:var(--mint-ink);
 }
 .db-kpi[data-tone=stock] {
@@ -9283,14 +9649,14 @@ button.pk-date:hover {
   margin:0 14px 8px;
   padding:6px 10px;
   border-radius:11px;
-  background:linear-gradient(120deg,#fff4fa,#f6efff);
+  background:#faf5ff;
   border:1px solid #f2e2fb;
   font-size:11.5px;
   font-weight:700;
   color:#7a6788;
   min-width:0;
 }
-.issue-filter[data-busy="true"] { border-color:#f7cfe0; background:linear-gradient(120deg,#fff1f7,#f7efff); }
+.issue-filter[data-busy="true"] { border-color:#f7cfe0; background:#fff3f8; }
 .issue-filter-kw {
   display:inline-flex;
   align-items:center;
@@ -9358,9 +9724,9 @@ button.pk-date:hover {
 }
 .issue-seg-btn:hover { background:#fff; color:var(--brand-ink); }
 .issue-seg-btn[data-on="true"] {
-  background:var(--grad-brand);
+  background:#f47ba6;
   color:#fff;
-  box-shadow:0 8px 16px -10px #ff7aa8cc;
+  box-shadow:0 6px 14px -10px #ff7aa880;
 }
 .issue-seg-btn b {
   display:inline-flex;
@@ -9446,7 +9812,7 @@ button.pk-date:hover {
 
 /* Popup chi tiết phiếu */
 .place-modal.is-issue { width:min(1040px,96vw); max-height:88vh; display:flex; flex-direction:column; }
-/* Đầu phiếu: dải màu thương hiệu + ô icon nổi, để hộp không còn cảm giác "mặc định" */
+/* Đầu phiếu: nền phẳng một màu, ô icon nổi — không dùng dải chuyển màu */
 .issue-head {
   position:relative;
   display:flex;
@@ -9454,11 +9820,8 @@ button.pk-date:hover {
   justify-content:space-between;
   gap:16px;
   padding:14px 18px;
-  background:
-    radial-gradient(120% 180% at 8% 0%, #ffe6f2 0%, #ffe6f200 58%),
-    radial-gradient(120% 200% at 92% 10%, #ede4ff 0%, #ede4ff00 60%),
-    linear-gradient(120deg,#fdf7ff,#f7f1ff 60%,#fff6fb);
-  border-bottom:1px solid #f0e2fa;
+  background:#fdfaff;
+  border-bottom:1px solid #f3e8fb;
   flex:none;
 }
 .issue-head-main { display:flex; align-items:center; gap:12px; min-width:0; }
@@ -9469,9 +9832,9 @@ button.pk-date:hover {
   display:grid;
   place-items:center;
   border-radius:14px;
-  background:linear-gradient(140deg,#ff86b4,#a06bff);
+  background:#b49bf0;
   color:#fff;
-  box-shadow:0 8px 18px -8px #a06bffcc, inset 0 1px 0 #ffffff4d;
+  box-shadow:0 6px 14px -9px #a78bfaaa, inset 0 1px 0 #ffffff4d;
 }
 .issue-head-text { min-width:0; }
 .issue-head-kicker {
@@ -9512,7 +9875,7 @@ button.pk-date:hover {
   flex-direction:column;
   gap:10px;
   padding:13px 16px 14px;
-  background:linear-gradient(180deg,#fffdfe,#fbf8ff);
+  background:#fdfbff;
   overflow:auto;
   min-height:0;
   animation:issueIn .16s ease;
@@ -9603,8 +9966,8 @@ button.pk-date:hover {
   bottom:9px;
   width:3px;
   border-radius:0 3px 3px 0;
-  background:linear-gradient(180deg,#ff9ec4,#a06bff);
-  opacity:.85;
+  background:#d6c2f5;
+  opacity:.75;
 }
 .issue-fact em {
   display:block;
@@ -9667,7 +10030,7 @@ button.pk-date:hover {
   color:#5b3f77;
   font-variant-numeric:tabular-nums;
 }
-.issue-chip.is-strong { background:linear-gradient(120deg,#fff0f7,#f3eaff); border-color:#f2d8ea; }
+.issue-chip.is-strong { background:#fdf1f8; border-color:#f2d8ea; }
 .issue-chip.is-strong b { color:#c93a7d; }
 .issue-lines-head.is-sk .sk-bar { flex:none; }
 .issue-lines-head.is-sk { justify-content:flex-start; }
@@ -9685,8 +10048,8 @@ button.pk-date:hover {
   position:sticky;
   top:0;
   z-index:1;
-  background:linear-gradient(180deg,#fbf6ff,#f5ecfe);
-  border-bottom:1px solid #ecdcf8;
+  background:#faf6ff;
+  border-bottom:1px solid #f0e6fb;
   font-size:10px;
   font-weight:800;
   letter-spacing:.05em;
@@ -9763,12 +10126,12 @@ button.pk-date:hover {
   padding:0 20px;
   border-radius:13px;
   font-weight:800;
-  background:linear-gradient(120deg,#ff6fa8,#a16bff);
+  background:#e8709c;
   border:none;
   color:#fff;
-  box-shadow:0 12px 22px -12px #a16bffcc;
+  box-shadow:0 8px 18px -13px #ff7aa8cc;
 }
-.issue-approve:hover { filter:brightness(1.04); }
+.issue-approve:hover { background:#dd5f8d; }
 .issue-done {
   display:inline-flex;
   align-items:center;

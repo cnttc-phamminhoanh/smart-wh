@@ -1,8 +1,8 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle, ArrowDownToLine, Clock, Package, RefreshCw, Search, Truck, Wallet,
-  Warehouse, X,
+  AlertTriangle, ArrowDownToLine, CheckCircle2, Clock, HelpCircle, Package, PackagePlus, RefreshCw,
+  Search, Trash2, Truck, Undo2, Wallet, Warehouse, Wrench, X,
 } from 'lucide-react';
 
 import { api } from '../api.js';
@@ -33,7 +33,7 @@ const STOCK_KPI_COLUMNS = [
   { key: 'matNoName', label: 'db.col.matNoName', merged: true },
   { key: 'whDate', label: 'db.col.poWh', width: 100, date: true },
   { key: 'days', label: 'db.col.days', width: 84, num: true },
-  { key: 'qty', label: 'db.col.qty', width: 96, num: true },
+  { key: 'qtyUnit', label: 'db.col.qty', width: 106, num: true, center: true },
   { key: 'usd', label: 'db.kpi.col.amount', width: 104, num: true, money: true },
 ];
 
@@ -47,21 +47,16 @@ const KPI_COLUMN_SETS = {
     { key: 'poNo', label: 'db.col.po', width: 124, code: true, po: true },
     { key: 'dueDate', label: 'db.kpi.col.dueDate', width: 100, date: true },
     { key: 'rcvDate', label: 'db.kpi.col.rcvDate', width: 100, date: true },
-    { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 96, num: true },
+    { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 96, num: true, center: true },
     { key: 'earlyDays', label: 'db.kpi.col.early', width: 78, num: true },
     { key: 'amount', label: 'db.kpi.col.amount', width: 100, num: true, money: true },
   ],
-  fail: [
-    { key: 'matNoName', label: 'db.col.matNoName', merged: true },
-    { key: 'matLot', label: 'db.col.matLot', width: 190, code: true },
-    { key: 'qty', label: 'db.kpi.col.qty', width: 100, num: true },
-    { key: 'source', label: 'db.kpi.col.source', width: 170, wrap: true },
-  ],
+  /* Thẻ lỗi có hộp thoại riêng (FailKpiPanel) nên không khai báo bộ cột ở đây. */
   incoming: [
     { key: 'poNo', label: 'db.col.po', width: 132, code: true, po: true },
     { key: 'matNoName', label: 'db.col.matNoName', merged: true },
     { key: 'dueDate', label: 'db.kpi.col.dueDate', width: 108, date: true },
-    { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 104, num: true },
+    { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 104, num: true, center: true },
   ],
 };
 
@@ -265,13 +260,15 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
       );
     }
     if (col.date) {
-      const text = formatDate(value);
+      const base = formatDate(value);
+      /* Lô chưa có phiếu nhận: ngày lấy từ sổ tồn, đánh dấu * để không ai tưởng là ngày phiếu nhận. */
+      const text = row.noPin ? `${base}*` : base;
       /* Gộp ngày nhập kho + số ngày tồn trong cùng một ô. */
       if (col.age) {
         const days = row.days;
         return (
-          <span className="db-cell-date" title={[text, days !== null && days !== undefined ? `${formatNumber(days)} ${t('db.daysUnit')}` : ''].filter(Boolean).join(' · ')}>
-            <span>{text}</span>
+          <span className="db-cell-date" title={[base, row.noPin ? t('db.cell.noPin') : '', days !== null && days !== undefined ? `${formatNumber(days)} ${t('db.daysUnit')}` : ''].filter(Boolean).join(' · ')}>
+            <span className={row.noPin ? 'db-cell-nopin' : undefined}>{text}</span>
             {days !== null && days !== undefined && (
               <small className="db-cell-age">{formatNumber(days)} {t('db.daysUnit')}</small>
             )}
@@ -279,7 +276,11 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         );
       }
       const qty = Number(row.qty);
-      if (!col.sub || !Number.isFinite(qty) || !qty) return text;
+      if (!col.sub || !Number.isFinite(qty) || !qty) {
+        return row.noPin
+          ? <span className="db-cell-nopin" title={t('db.cell.noPin')}>{text}</span>
+          : text;
+      }
       const unit = row.unit ? ` ${row.unit}` : '';
       const amount = `${formatNumber(qty)}${unit}`;
       return (
@@ -555,7 +556,13 @@ function KpiDetailPanel({ kind, onClose }) {
       );
     }
     if (col.money) return <b className="db-kpi-amt">{formatUsd(value)}</b>;
-    if (col.date) return value ? formatDate(value) : '–';
+    if (col.date) {
+      if (!value) return '–';
+      /* Lô chưa có phiếu nhận: ngày lấy từ sổ tồn, đánh dấu * cho rõ nguồn. */
+      return row.noPin
+        ? <span className="db-cell-nopin" title={t('db.cell.noPin')}>{formatDate(value)}*</span>
+        : formatDate(value);
+    }
     if (col.key === 'qtyUnit') {
       const qty = row.qty;
       if (qty === null || qty === undefined) return <span className="db-kpi-nil">–</span>;
@@ -581,10 +588,6 @@ function KpiDetailPanel({ kind, onClose }) {
       /* Chỉ tô màu khi đã tồn lâu, số nhỏ để chữ thường cho đỡ rối mắt */
       if (value <= 30) return <span className="db-kpi-mute">{formatNumber(value)}</span>;
       return <span className="db-kpi-pill" data-tone={value > 90 ? 'bad' : 'warn'}>{formatNumber(value)}</span>;
-    }
-    if (col.key === 'source') {
-      if (!value) return <span className="db-kpi-nil">–</span>;
-      return <span className="db-kpi-src">{t(`db.kpi.src.${value}`)}</span>;
     }
     if (col.num) return value === null || value === undefined ? <span className="db-kpi-nil">–</span> : formatNumber(value);
     if (!value) return <span className="db-kpi-nil">–</span>;
@@ -637,7 +640,7 @@ function KpiDetailPanel({ kind, onClose }) {
             <thead>
               <tr>
                 {columns.map((col) => (
-                  <th key={col.key} className={col.num ? 'is-num' : ''}>{t(col.label)}</th>
+                  <th key={col.key} className={[col.num ? 'is-num' : '', col.center ? 'is-mid' : '', col.key === 'qtyUnit' ? 'is-qty' : ''].filter(Boolean).join(' ')}>{t(col.label)}</th>
                 ))}
               </tr>
             </thead>
@@ -656,9 +659,12 @@ function KpiDetailPanel({ kind, onClose }) {
                         title={typeof row[col.key] === 'string' ? row[col.key] : undefined}
                         className={[
                           col.num ? 'is-num' : '',
+                          col.center ? 'is-mid' : '',
                           col.code ? 'is-code' : '',
                           col.po ? 'is-po' : '',
                           col.date ? 'is-date' : '',
+                          col.key === 'qtyUnit' ? 'is-qty' : '',
+                          col.key === 'source' ? 'is-src' : '',
                         ].filter(Boolean).join(' ')}
                       >
                         {cellNode(row, col)}
@@ -676,6 +682,268 @@ function KpiDetailPanel({ kind, onClose }) {
             <button type="button" onClick={() => setPage((p) => Math.min(state.pages, p + 1))} disabled={page >= state.pages || state.loading}>›</button>
           </span>
         </footer>
+      </section>
+    </div>,
+    document.body,
+  );
+}
+
+/* Bảng lô lỗi (kế hoạch xử lý + tuổi tồn + chi tiết) nhớ 60 giây: mở/đóng liên tục không chờ. */
+const FAIL_CACHE = { at: 0, data: null, pending: null };
+function loadFailPanel() {
+  if (FAIL_CACHE.data && Date.now() - FAIL_CACHE.at < 60000) return Promise.resolve(FAIL_CACHE.data);
+  if (FAIL_CACHE.pending) return FAIL_CACHE.pending;
+  FAIL_CACHE.pending = api.failPanel()
+    .then((data) => {
+      FAIL_CACHE.data = data;
+      FAIL_CACHE.at = Date.now();
+      return data;
+    })
+    .finally(() => { FAIL_CACHE.pending = null; });
+  return FAIL_CACHE.pending;
+}
+
+/* Mỗi nhóm giải pháp có một icon riêng để phân biệt bằng hình, không dựa vào màu
+   (màu đỏ/cam/vàng/xanh đã dành cho mức cảnh báo tuổi tồn). */
+const FAIL_PLAN_ICONS = {
+  aod: CheckCircle2,
+  rework: Wrench,
+  replaced: PackagePlus,
+  return: Undo2,
+  scrap: Trash2,
+  none: HelpCircle,
+};
+
+/* Bảng chi tiết lô lỗi: 10 cột (tên hàng và mã hàng gộp chung), khai báo theo % để co giãn. */
+const FAIL_COLUMNS = [
+  { key: 'item', label: 'db.fail.col.item', width: '19%' },
+  { key: 'matLot', label: 'db.fail.col.lot', width: '13%', code: true },
+  { key: 'date', label: 'db.fail.col.date', width: '7.2%', date: true },
+  { key: 'age', label: 'db.fail.col.age', width: '4.8%', num: true, center: true },
+  { key: 'qtyUnit', label: 'db.fail.col.qty', width: '7.6%', center: true },
+  { key: 'usd', label: 'db.fail.col.value', width: '7.2%', money: true },
+  { key: 'solution', label: 'db.fail.col.solution', width: '22%' },
+  { key: 'style', label: 'db.fail.col.style', width: '6.8%' },
+  { key: 'buyer', label: 'db.fail.col.buyer', width: '5.2%' },
+  { key: 'category', label: 'db.fail.col.category', width: '6%' },
+];
+
+/**
+ * Hộp thoại của thẻ "Số lô hàng lỗi chưa xử lý" (kho 154), theo mẫu khách gửi:
+ *  - kế hoạch xử lý những lô hàng Fail (đếm lô theo từng giải pháp của bộ phận mua hàng)
+ *  - cảnh báo tuổi tồn kho hàng Fail (thanh ngang 4 nhóm tuổi + tổng)
+ *  - bảng chi tiết từng lô
+ */
+function FailKpiPanel({ onClose }) {
+  const { t } = useI18n();
+  const [query, setQuery] = useState('');
+  const [state, setState] = useState({ data: null, loading: true });
+
+  useEffect(() => {
+    let alive = true;
+    loadFailPanel()
+      .then((data) => { if (alive) setState({ data, loading: false }); })
+      .catch(() => { if (alive) setState({ data: null, loading: false }); });
+    return () => { alive = false; };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === 'Escape') onClose(); };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [onClose]);
+
+  const data = state.data;
+  const total = Number(data?.total ?? 0);
+  const plan = data?.plan ?? [];
+  const age = data?.age ?? [];
+  const ageMax = Math.max(1, ...age.filter((row) => row.key !== 'total').map((row) => row.lots));
+
+  const rows = useMemo(() => {
+    const list = data?.rows ?? [];
+    const needle = query.trim().toLowerCase();
+    if (!needle) return list;
+    return list.filter((row) => [row.item, row.matNo, row.matLot, row.style, row.buyer, row.solution, row.category]
+      .some((value) => String(value ?? '').toLowerCase().includes(needle)));
+  }, [data, query]);
+
+  const cell = (row, col) => {
+    const value = row[col.key];
+    /* Tên hàng ở trên, mã hàng in đậm ở dưới — gộp 2 cột làm một cho gọn bề ngang. */
+    if (col.key === 'item') {
+      return (
+        <span className="db-fail-combo" title={`${row.matNo} — ${row.item}`}>
+          <span className="db-fail-combo-name">{row.item || '–'}</span>
+          <b className="db-fail-combo-code">{row.matNo || '–'}</b>
+        </span>
+      );
+    }
+    if (col.key === 'qtyUnit') {
+      if (row.qty === null || row.qty === undefined) return <span className="db-kpi-nil">–</span>;
+      return (
+        <>
+          <b className="db-kpi-qty">{formatNumber(row.qty)}</b>
+          {row.unit ? <i className="db-kpi-unit">{row.unit}</i> : null}
+        </>
+      );
+    }
+    if (col.money) return <b className="db-kpi-amt">{formatUsd(value)}</b>;
+    if (col.date) return value ? formatDate(value) : '–';
+    if (col.key === 'age') {
+      if (value === null || value === undefined) return <span className="db-kpi-nil">–</span>;
+      /* Mọi giá trị đều có nhãn màu: xanh (≤15 ngày), vàng (16–90), đỏ (>90). */
+      const tone = value > 90 ? 'bad' : value > 15 ? 'warn' : 'ok';
+      return <span className="db-kpi-pill" data-tone={tone}>{formatNumber(value)}</span>;
+    }
+    /* Giải pháp hiện theo tên của ngôn ngữ đang dùng, kèm icon của nhóm để dò nhanh. */
+    if (col.key === 'solution') {
+      const key = row.solutionKey || (value ? '' : 'none');
+      const SolIcon = FAIL_PLAN_ICONS[key];
+      const text = !value ? t('db.fail.noSolution') : key ? t(`db.fail.plan.${key}`) : value;
+      return (
+        <span className="db-fail-sol" data-sol={key || undefined} title={value || undefined}>
+          {SolIcon ? <SolIcon size={11} strokeWidth={2.2} /> : null}
+          {text}
+        </span>
+      );
+    }
+    if (!value) return <span className="db-kpi-nil">–</span>;
+    return value;
+  };
+
+  return createPortal(
+    <div className="po-modal-root" role="dialog" aria-modal="true" aria-label={t('db.kpi.fail')}>
+      <div className="po-modal-backdrop" onClick={onClose} aria-hidden="true" />
+      <section className="po-modal db-kpi-modal db-fail-modal">
+        <header className="db-kpi-head">
+          <h3>{t('db.kpi.fail')}</h3>
+          <span className="db-kpi-total">
+            {state.loading && !data ? '…' : formatNumber(data?.total ?? 0)} {t('db.kpi.count')}
+          </span>
+          <label className="db-search">
+            <Search size={13} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('db.fail.search')}
+            />
+          </label>
+          <button type="button" className="db-kpi-close" onClick={onClose} title={t('db.kpi.close')}>
+            <X size={13} />
+          </button>
+        </header>
+
+        <div className="db-fail-top">
+          <section className="db-fail-card" data-panel="plan">
+            <h4>{t('db.fail.planTitle')}</h4>
+            <ul className="db-fail-plan">
+              {(state.loading && !plan.length ? Array.from({ length: 6 }, (_, index) => index) : plan).map((row, index) => {
+                if (state.loading && !plan.length) {
+                  return <li key={`p-skeleton-${index}`} className="db-fail-plan-row is-skeleton"><span /><span /></li>;
+                }
+                const share = total ? Math.round((row.lots / total) * 100) : 0;
+                const PlanIcon = FAIL_PLAN_ICONS[row.key];
+                return (
+                  <li
+                    key={row.sortNo}
+                    className="db-fail-plan-row"
+                    data-sol={row.key}
+                    data-zero={row.lots === 0 ? 'true' : undefined}
+                    title={row.solution}
+                  >
+                    <span className="db-fail-plan-icon">{PlanIcon ? <PlanIcon size={12} strokeWidth={2.2} /> : null}</span>
+                    <span className="db-fail-plan-name">{t(`db.fail.plan.${row.key}`)}</span>
+                    <span className="db-fail-plan-share">{share}%</span>
+                    <span className="db-fail-plan-count">
+                      <b>{formatNumber(row.lots)}</b>
+                      <i>{t('db.unit.lot')}</i>
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
+          <section className="db-fail-card" data-panel="age">
+            <h4>{t('db.fail.ageTitle')}</h4>
+            <div className="db-fail-bars">
+              {age.map((row) => {
+                const isTotal = row.key === 'total';
+                const share = isTotal || !total ? null : Math.round((row.lots / total) * 100);
+                return (
+                  <div key={row.key} className="db-fail-bar" data-age={isTotal ? undefined : row.key} data-total={isTotal ? 'true' : undefined}>
+                    <span className="db-fail-bar-label">
+                      {!isTotal && <i className="db-fail-dot" data-sol={row.key} />}
+                      {t(`db.fail.age.${row.key}`)}
+                    </span>
+                    <span className="db-fail-bar-track" data-total={isTotal ? 'true' : undefined}>
+                      {!isTotal && (
+                        <span
+                          className="db-fail-bar-fill"
+                          style={{ width: `${Math.round((row.lots / ageMax) * 100)}%` }}
+                        />
+                      )}
+                    </span>
+                    <span className="db-fail-bar-share">{share === null ? '' : `${share}%`}</span>
+                    <b className="db-fail-bar-value">{formatNumber(row.lots)}</b>
+                    <i className="db-fail-bar-unit">{t('db.unit.lot')}</i>
+                  </div>
+                );
+              })}
+              {!age.length && <div className="db-empty">{t('db.empty')}</div>}
+            </div>
+          </section>
+        </div>
+
+        <div className="db-fail-detail">
+          <h4>{t('db.fail.detailTitle')} <span className="db-fail-detail-count">{t('db.detail.rows', { n: formatNumber(rows.length) })}</span></h4>
+          <div className="db-fail-detail-body">
+            <table className="db-table db-kpi-table db-fail-table">
+              <colgroup>
+                {FAIL_COLUMNS.map((col) => <col key={col.key} style={{ width: col.width }} />)}
+              </colgroup>
+              <thead>
+                <tr>
+                  {FAIL_COLUMNS.map((col) => (
+                    <th key={col.key} className={[col.num ? 'is-num' : '', col.center ? 'is-mid' : ''].filter(Boolean).join(' ')}>{t(col.label)}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {state.loading && !rows.length
+                  ? Array.from({ length: 6 }, (_, index) => (
+                    <tr key={`d-skeleton-${index}`} className="is-skeleton">
+                      {FAIL_COLUMNS.map((col) => <td key={col.key}><span /></td>)}
+                    </tr>
+                  ))
+                  : rows.map((row, index) => (
+                    <tr key={`${row.matNo}-${row.matLot}-${index}`}>
+                      {FAIL_COLUMNS.map((col) => (
+                        <td
+                          key={col.key}
+                          title={typeof row[col.key] === 'string' ? row[col.key] : undefined}
+                          className={[
+                            col.num ? 'is-num' : '',
+                            col.center ? 'is-mid' : '',
+                            col.code ? 'is-code' : '',
+                            col.date ? 'is-date' : '',
+                          ].filter(Boolean).join(' ')}
+                        >
+                          {cell(row, col)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+            {!state.loading && !rows.length && <div className="db-empty">{t('db.kpi.none')}</div>}
+          </div>
+        </div>
       </section>
     </div>,
     document.body,
@@ -1175,6 +1443,10 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
     if (!KPI_DETAIL_IDS.includes(id)) return;
     clearTimeout(hoverTimer.current);
     hoverTimer.current = setTimeout(() => {
+      if (id === 'fail') {
+        loadFailPanel().catch(() => {});
+        return;
+      }
       loadKpiDetail({ kind: id, q: '', page: 1, pageSize: 50 }).catch(() => {});
     }, 220);
   };
@@ -1184,8 +1456,8 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
     <div className="db-page">
       {active && actionSlot && createPortal(
         <div className="db-head-actions">
-          {/* Số liệu thật thì không cần nhãn nguồn nữa; chỉ hiện nhãn khi đang là số mẫu. */}
-          {!fromErp && (
+          {/* Số liệu thật thì không cần nhãn nguồn nữa; chỉ hiện nhãn khi đã tải xong mà vẫn là số mẫu. */}
+          {!loading && !fromErp && kpiCards.length > 0 && (
             <span className="db-tag" title={t('db.sampleHint')}>{t('db.sample')}</span>
           )}
           <button type="button" className="wh-zbtn is-text" onClick={() => reload()} disabled={loading} data-spin={loading}>
@@ -1203,11 +1475,21 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
           ? kpiCards
           : Array.from({ length: 6 }, (_, index) => ({ id: `s${index}` }))).map((kpi) => {
           const Icon = KPI_ICON[kpi.id] ?? Package;
-          /* Bốn thẻ tiền / số lô: số lấy từ ERP, bấm vào là mở bảng chi tiết ngay dưới. */
+          /* Sáu thẻ đều lấy số từ ERP. Ở chế độ dữ liệu thật mà không có số (SQL lỗi / chưa xong)
+             thì hiện "—", không rơi về số mẫu trong file Excel cũ. */
           const liveValue = kpiSum && KPI_LIVE_IDS.includes(kpi.id) ? kpiSum[kpi.id] : null;
-          const shown = liveValue === null || liveValue === undefined
-            ? kpi
-            : { ...kpi, value: liveValue };
+          const noData = KPI_LIVE_IDS.includes(kpi.id)
+            && dataMode !== 'demo'
+            && !loading
+            && (liveValue === null || liveValue === undefined);
+          const shown = noData ? { ...kpi, value: null } : (liveValue === null ? kpi : { ...kpi, value: liveValue });
+          /* Đang tải số (lần đầu mất vài chục giây): hiện "…" chứ không hiện "—" như bị lỗi. */
+          const pending = KPI_LIVE_IDS.includes(kpi.id)
+            && dataMode !== 'demo'
+            && !noData
+            && (liveValue === null || liveValue === undefined);
+          /* Thẻ "kệ hàng trống" tách riêng 2 kho F3 / F10, mỗi kho một con số để dễ theo dõi. */
+          const splitSlots = kpi.id === 'empty' && kpiSum?.slots?.length ? kpiSum.slots : null;
           const chips = KPI_DETAIL_IDS.includes(kpi.id) && dataMode !== 'demo';
           /* Thẻ "ô kệ trống" mở sơ đồ kho; các thẻ còn lại chỉ hiện số (nguồn khác bảng chi tiết). */
           const target = kpi.id === 'empty'
@@ -1238,17 +1520,44 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                 <span className="db-kpi-label">{kpi.label ? kpiLabel(kpi) : ''}</span>
                 <span className="db-kpi-icon"><Icon size={13} strokeWidth={2.1} /></span>
               </span>
-              <strong className="db-kpi-value">
-                {kpi.label ? kpiText(shown) : '—'}
-                {kpi.label && <i>{kpiUnit(shown)}</i>}
-              </strong>
-              <span className="db-kpi-note">{kpi.label ? noteText(kpi.note) : ''}</span>
+              {splitSlots ? (
+                <span className="db-kpi-split">
+                  {splitSlots.map((slot) => {
+                    const free = Math.max(0, slot.total - (slot.used || 0));
+                    return (
+                      <span
+                        key={slot.code}
+                        className="db-kpi-split-row"
+                        title={`${formatNumber(slot.used || 0)}/${formatNumber(slot.total)} ${t('db.unit.slot')} · ${t('db.kpi.emptyTip')}`}
+                      >
+                        <span className="db-kpi-split-code">{slot.code}</span>
+                        <b>{pending ? '…' : formatNumber(free)}</b>
+                        {!pending && <i>{t('db.unit.slot')}</i>}
+                      </span>
+                    );
+                  })}
+                </span>
+              ) : (
+                <strong className="db-kpi-value" data-nodata={noData ? 'true' : undefined}>
+                  {kpi.label ? (noData ? '—' : (pending ? '…' : kpiText(shown))) : '—'}
+                  {kpi.label && !noData && !pending && <i>{kpiUnit(shown)}</i>}
+                </strong>
+              )}
+              <span className="db-kpi-note">
+                {kpi.label
+                  ? (noData
+                    ? t('db.kpi.noData')
+                    : (splitSlots ? '' : noteText(kpi.note)))
+                  : ''}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {kpiKind && <KpiDetailPanel kind={kpiKind} onClose={() => setKpiKind('')} />}
+      {kpiKind && (kpiKind === 'fail'
+        ? <FailKpiPanel onClose={() => setKpiKind('')} />
+        : <KpiDetailPanel kind={kpiKind} onClose={() => setKpiKind('')} />)}
 
       <div className="db-grid is-two">
         {/* PO nhập sớm / nhập trễ / tổng PO nhận theo tháng */}

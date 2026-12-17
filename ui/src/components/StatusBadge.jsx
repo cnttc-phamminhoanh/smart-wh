@@ -9,7 +9,6 @@ export default function StatusBadge({ status, short = false }) {
 
   return (
     <span className="badge" data-tone={info.tone} title={label}>
-      <span className="dot" aria-hidden="true" />
       <span className="badge-text">{text}</span>
     </span>
   );

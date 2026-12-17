@@ -154,6 +154,8 @@ export const api = {
     if (q) params.set('q', q);
     return request(`/api/dashboard/kpi/detail?${params.toString()}`, { signal });
   },
+  /* Thẻ lô hàng lỗi: kế hoạch xử lý + cảnh báo tuổi tồn + danh sách chi tiết (kho 154). */
+  failPanel: (signal) => request('/api/dashboard/kpi/fail', { signal }),
   dashboardDetail: (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}, signal) => {
     const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize) });
     if (q) params.set('q', q);

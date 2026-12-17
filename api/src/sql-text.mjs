@@ -212,13 +212,16 @@ SELECT s.cust_style          AS style,
        s.goods_name          AS mat_name,
        s.st_no               AS st_no,
        s.unit_no             AS unit_no,
-       /* Ngày nhập kho chính thức (phiếu nhận mua sớm nhất). Lô chưa có phiếu nhận thì để trống. */
-       p.pin_date            AS po_wh_date,
-       DATEDIFF(DAY, p.pin_date, GETDATE()) AS stock_days,
+       /* Ngày nhập kho: ưu tiên ngày phiếu nhận; lô CHƯA có phiếu nhận thì lấy ngày nhập kho
+          ghi trong sổ tồn — đúng cách tính của thẻ KPI "tồn hơn 1 tháng" (trước đây để trống
+          nên các lô này bị bảng chi tiết bỏ sót, lệch vài trăm USD). */
+       x.wh_date             AS po_wh_date,
+       CASE WHEN p.pin_date IS NULL THEN 1 ELSE 0 END AS no_pin,
+       DATEDIFF(DAY, x.wh_date, GETDATE()) AS stock_days,
        /* Tuổi lô tính từ ngày tạo lô (made_lot_date) — khác ngày nhập kho chính thức. */
        s.made_lot_date       AS lot_date,
        DATEDIFF(DAY, s.made_lot_date, GETDATE()) AS lot_age_days,
-       CASE WHEN p.pin_date < DATEADD(DAY, -30, GETDATE()) THEN 1 ELSE 0 END AS is_aged,
+       CASE WHEN x.wh_date < DATEADD(DAY, -30, GETDATE()) THEN 1 ELSE 0 END AS is_aged,
        s.reason_dl           AS reason_dl,
        s.end_qty             AS stock_qty,
        s.end_usd             AS stock_usd,
@@ -226,10 +229,10 @@ SELECT s.cust_style          AS style,
        YEAR(p.pin_date)      AS wh_year
 FROM #stock s
 LEFT JOIN #pin p ON p.goods_no = s.goods_no AND p.made_lot = s.made_lot
+CROSS APPLY (SELECT COALESCE(p.pin_date, s.stock_in_date) AS wh_date) x
 /* Theo câu SQL gốc: giữ cả lô chưa tìm được ngày nhập kho, và các lô nhập từ
    ngày 1/1 của (năm nay − yearOffset) trở đi. */
-WHERE p.pin_date IS NULL
-   OR p.pin_date >= DATEFROMPARTS(YEAR(GETDATE()) - ${yearOffset}, 1, 1);
+WHERE x.wh_date >= DATEFROMPARTS(YEAR(GETDATE()) - ${yearOffset}, 1, 1);
 
 DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin;
 `.trim();
@@ -247,7 +250,8 @@ export const STOCK_DETAIL_SQL = stockLotsSql();
 /**
  * Sáu con số thẻ KPI — đúng câu SQL tổng hợp của khách, chạy một lần trên máy chủ BI.
  *
- * 1. empty_slots        : 1.750 ô kệ − số ô kệ đang có hàng (wh_placements, qty > 0)
+ * 1. occupied_slots     : số ô kệ đang có hàng (wh_placements, qty > 0); tổng số ô kệ
+ *                         đếm theo sơ đồ kho F3 + F10 ở phía ứng dụng
  * 2. stock_usd          : tổng giá trị tồn 101 + 122 (mọi nhóm hàng, mốc ngày nhập chính thức, 4 năm)
  * 3. early_usd          : giá trị lô về sớm ≥ 7 ngày trong 6 tháng gần nhất (quy USD,
  *                         đúng bản SQL khách gửi: mọi nhóm hàng, chỉ lấy phiếu đã xác nhận)
@@ -259,14 +263,13 @@ export const KPI_SUMMARY_SQL = `
 SET NOCOUNT ON;
 DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin;
 
-DECLARE @total_slots    int = 1750;
 DECLARE @occupied_slots int;
-DECLARE @empty_slots    int;
 
+/* Số ô kệ ĐANG CÓ HÀNG. Tổng số ô kệ không ghi ở đây nữa: đếm theo sơ đồ kho thật
+   (data/warehouse-f3.json + warehouse-f10.json) ở phía ứng dụng, vì sơ đồ mới là nguồn đúng. */
 SELECT @occupied_slots = COUNT(DISTINCT loc)
 FROM [rds].[erp_t8_gi].swh.wh_placements WITH (NOLOCK)
 WHERE qty > 0;
-SET @empty_slots = @total_slots - ISNULL(@occupied_slots, 0);
 
 SELECT st.goods_no, st.made_lot, st.end_usd, st.stock_in_date
 INTO #stock
@@ -329,40 +332,13 @@ SELECT @early_usd = early_usd FROM OPENQUERY([rds], '
     AND DATEDIFF(DAY, o.del_date, n1.sheet_date) <= -7');
 
 DECLARE @fail_lot_count int;
-/* Gọi ERP một lần qua OPENQUERY (giống câu SQL của khách) — nếu join thẳng qua linked server
-   từng dòng thì câu lệnh chạy quá 60 giây. */
+/* Đếm lô lỗi đúng theo câu SQL mới của khách: mỗi lô còn hàng trong kho 154 là 1 lô.
+   Bỏ nguồn "chốt tháng trước" và mốc 5 năm để thẻ khớp đúng bảng chi tiết + biểu đồ tuổi tồn
+   (bảng đó cũng chỉ tính kho 154). */
 SELECT @fail_lot_count = COUNT(*)
-FROM (
-  SELECT u.goods_no, u.made_lot
-  FROM (
-    /* Nguồn 1: lô còn tồn kho 154 và đã có phiếu nhập 154 */
-    SELECT l.goods_no, l.made_lot
-    FROM OPENQUERY([rds], '
-        SELECT DISTINCT b.goods_no, b.made_lot
-        FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
-        JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
-        WHERE b.st_no = ''154'' AND a.sheet_sta = ''1''
-          AND b.goods_no LIKE ''M[1-6]%'' AND LEN(b.made_lot) > 0') l
-    JOIN (SELECT DISTINCT goods_no, made_lot
-          FROM bi_stock WITH (NOLOCK)
-          WHERE st_no = '154' AND end_qty > 0 AND goods_no LIKE 'M[1-6]%') st
-      ON st.goods_no = l.goods_no AND st.made_lot = l.made_lot
-    UNION
-    /* Nguồn 2: lô còn tồn trong snapshot IQC_FAIL tháng trước */
-    SELECT s.goods_no, s.made_lot
-    FROM OPENQUERY([rds], '
-        SELECT DISTINCT b.goods_no, b.made_lot
-        FROM erp_t8_gi.dbo.v_cutoff_four_in_one_snapshot v WITH (NOLOCK)
-        JOIN erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
-          ON b.sheet_no = v.sheet_no AND b.sheet_id = v.sheet_id
-        WHERE v.period_key = CONVERT(CHAR(6), DATEADD(MONTH, -1, GETDATE()), 112)
-          AND v.source_code = ''T8_WH'' AND v.category_code = ''IQC_FAIL''
-          AND v.balance_qty > 0
-          AND b.goods_no LIKE ''M[1-6]%'' AND LEN(b.made_lot) > 0') s
-  ) u
-  ${lotDateApply('u.made_lot')}
-  WHERE x.lot_date >= ${LOT_MIN_DATE}
-) t;
+FROM (SELECT DISTINCT goods_no, made_lot
+      FROM bi_stock WITH (NOLOCK)
+      WHERE st_no = '154' AND end_qty > 0) t;
 
 DECLARE @due_week_lot_count int;
 SELECT @due_week_lot_count = COUNT(*)
@@ -377,7 +353,7 @@ WHERE o.close_sw = 0 AND o1.close_sw = 0 AND o.sheet_sta = 1 AND p.close_sw = 0 
   AND NOT EXISTS (SELECT 1 FROM [rds].[erp_t8_gi].dbo.pur_notice2 n WITH (NOLOCK)
                   WHERE n.pur_no = o.sheet_no AND n.pur_id = o.sheet_id);
 
-SELECT ISNULL(@empty_slots, 0)        AS empty_slots,
+SELECT ISNULL(@occupied_slots, 0)     AS occupied_slots,
        ISNULL(@stock_usd, 0)          AS stock_usd,
        ISNULL(@early_usd, 0)          AS early_usd,
        ISNULL(@stock_usd_over_1m, 0)  AS stock_usd_over_1m,
@@ -441,43 +417,99 @@ where o.close_sw = 0 and o1.close_sw = 0 and o.sheet_sta = 1 and p.close_sw = 0 
 `.trim();
 
 /**
- * Lô IQC FAIL đang còn hàng ở kho 154 (đã có phiếu nhập 154) — chạy trên máy chủ BI.
+ * Bảng + biểu đồ của thẻ "Số lô hàng lỗi chưa xử lý" — đúng câu SQL khách gửi (chạy trên BI):
+ *
+ *  #sol  : giải pháp xử lý của từng lô, lấy ở phiếu nhận pur_notice2.def39, đổi mã sang
+ *          tên đọc được qua bas_base_code (chỉ lấy phiếu mới nhất của mỗi lô).
+ *  #lots : mỗi lô còn hàng trong kho 154, ngày tồn = mốc muộn hơn giữa ngày nhập kho
+ *          và ngày của số lô (thiếu bên nào thì lấy bên còn lại).
+ *
+ * Trả về 4 bảng liên tiếp:
+ *  1. kế hoạch xử lý (đếm lô theo từng giải pháp)
+ *  2. cảnh báo tuổi tồn (trên 3 tháng / 1-3 tháng / trên 15 ngày / dưới 15 ngày / tổng)
+ *  3. danh sách chi tiết từng lô
+ *  4. tổng số lô (một dòng) — để thẻ KPI và bảng chi tiết luôn bằng nhau
  */
-export const FAIL_154_LOTS_SQL = `
-select l.goods_no as mat_no, l.made_lot as mat_lot, st.end_qty as qty
-from OPENQUERY([rds], '
-    SELECT DISTINCT b.goods_no, b.made_lot
-    FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
-    JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
-    WHERE b.st_no = ''154'' AND a.sheet_sta = ''1''
-      AND b.goods_no LIKE ''M[1-6]%'' AND LEN(b.made_lot) > 0') l
-join bi_stock st with (nolock)
-  on st.goods_no = l.goods_no and st.made_lot = l.made_lot
- and st.st_no = '154' and st.end_qty > 0
-${lotDateApply('l.made_lot')}
-where x.lot_date >= ${LOT_MIN_DATE}
-`.trim();
+export const FAIL_PANEL_SQL = `
+SET NOCOUNT ON;
+DROP TABLE IF EXISTS #sol, #lots;
 
-/**
- * Lô IQC FAIL còn tồn trong snapshot tháng trước — chạy trên máy chủ BI (linked server [rds]).
- * Số lô lấy từ phiếu nhập (pur_in2) nối theo sheet_no/sheet_id, không lấy lot_no của view,
- * và bỏ lô quá 5 năm giống kho 154.
- */
-export const FAIL_SNAPSHOT_LOTS_SQL = `
-select s.goods_no as mat_no, s.made_lot as mat_lot, s.balance_qty as qty, s.item_name as mat_name
-from OPENQUERY([rds], '
-    SELECT b.goods_no, b.made_lot,
-           SUM(v.balance_qty) AS balance_qty, MAX(v.item_name) AS item_name
-    FROM erp_t8_gi.dbo.v_cutoff_four_in_one_snapshot v WITH (NOLOCK)
-    JOIN erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
-      ON b.sheet_no = v.sheet_no AND b.sheet_id = v.sheet_id
-    WHERE v.period_key = CONVERT(CHAR(6), DATEADD(MONTH, -1, GETDATE()), 112)
-      AND v.source_code = ''T8_WH'' AND v.category_code = ''IQC_FAIL''
-      AND v.balance_qty > 0
-      AND b.goods_no LIKE ''M[1-6]%'' AND LEN(b.made_lot) > 0
-    GROUP BY b.goods_no, b.made_lot') s
-${lotDateApply('s.made_lot')}
-where x.lot_date >= ${LOT_MIN_DATE}
+SELECT CAST(goods_no AS varchar(50)) AS goods_no, CAST(made_lot AS varchar(100)) AS made_lot, solution
+INTO #sol
+FROM OPENQUERY([rds], '
+    SELECT t.goods_no, t.made_lot, COALESCE(bc.base_name, t.def39) AS solution
+    FROM ( SELECT n.goods_no, n.made_lot, n.def39,
+                  ROW_NUMBER() OVER (PARTITION BY n.goods_no, n.made_lot ORDER BY n.sheet_no DESC, n.sheet_id DESC) AS rn
+           FROM erp_t8_gi.dbo.pur_notice2 n WITH (NOLOCK)
+           WHERE ISNULL(n.def39, '''') <> '''' AND ISNULL(n.made_lot, '''') <> ''''
+             AND EXISTS (SELECT 1 FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+                         JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
+                         WHERE b.st_no = ''154'' AND a.sheet_sta = ''1''
+                           AND b.goods_no = n.goods_no AND b.made_lot = n.made_lot)
+    ) t
+    OUTER APPLY (SELECT TOP 1 c.base_name FROM erp_t8_gi.dbo.bas_base_code c WITH (NOLOCK)
+                 WHERE c.base_code COLLATE Latin1_General_BIN = t.def39 COLLATE Latin1_General_BIN) bc
+    WHERE t.rn = 1');
+
+SELECT st.goods_no, st.made_lot, MIN(d.stock_date) AS stock_date, MAX(s.solution) AS solution
+INTO #lots
+FROM bi_stock st WITH (NOLOCK)
+CROSS APPLY (SELECT CASE
+                    WHEN st.stock_in_date IS NULL THEN st.made_lot_date
+                    WHEN st.made_lot_date IS NULL THEN st.stock_in_date
+                    WHEN st.stock_in_date > st.made_lot_date THEN st.stock_in_date
+                    ELSE st.made_lot_date
+                END AS stock_date) d
+LEFT JOIN #sol s ON s.goods_no = st.goods_no AND s.made_lot = st.made_lot
+WHERE st.st_no = '154' AND st.end_qty > 0
+GROUP BY st.goods_no, st.made_lot;
+
+/* 1. Kế hoạch xử lý những lô hàng Fail */
+SELECT k.sort_no, k.solution, COUNT(l.made_lot) AS so_lo
+FROM (VALUES (1, N'AOD / 选用', N'%AOD%'),
+             (2, N'Suppliers paid rework cost on site / 供应商支付返工费', N'%rework%'),
+             (3, N'Replaced Material by Vendor / 供应商补料 (Using orginal PO 用回原PO号)', N'%Replaced%'),
+             (4, N'Return to Vendor / 退回供应商 (Y/N)', N'%Return to Vendor%'),
+             (5, N'Scrap / 报废', N'%Scrap%'),
+             (6, N'Not yet determined / 尚未确定', NULL)) k(sort_no, solution, keyword)
+LEFT JOIN #lots l ON (k.keyword IS NOT NULL AND l.solution LIKE k.keyword)
+                  OR (k.keyword IS NULL AND (l.solution IS NULL OR l.solution LIKE N'%Not yet%'))
+GROUP BY k.sort_no, k.solution
+ORDER BY k.sort_no;
+
+/* 2. Cảnh báo tuổi tồn kho hàng Fail */
+SELECT b.sort_no, b.nhom, ISNULL(x.so_lo, 0) AS so_lo
+FROM (VALUES (1, N'Trên 3 Tháng'), (2, N'1-3 Tháng'), (3, N'Trên 15 Ngày'), (4, N'Dưới 15 Ngày')) b(sort_no, nhom)
+LEFT JOIN (SELECT CASE WHEN age > 90 THEN 1 WHEN age > 30 THEN 2 WHEN age > 15 THEN 3 ELSE 4 END AS sort_no, COUNT(*) AS so_lo
+           FROM (SELECT DATEDIFF(DAY, stock_date, GETDATE()) AS age FROM #lots WHERE stock_date IS NOT NULL) a
+           GROUP BY CASE WHEN age > 90 THEN 1 WHEN age > 30 THEN 2 WHEN age > 15 THEN 3 ELSE 4 END) x ON x.sort_no = b.sort_no
+UNION ALL
+SELECT 5, N'Total', COUNT(*) FROM #lots WHERE stock_date IS NOT NULL
+ORDER BY sort_no;
+
+/* 3. Danh sách chi tiết từng lô */
+SELECT st.goods_name AS goods_name, st.goods_no AS goods_no, st.made_lot AS made_lot,
+       d.stock_date AS stock_date, DATEDIFF(DAY, d.stock_date, GETDATE()) AS age,
+       st.end_qty AS qty, st.unit_no AS unit_no, st.end_usd AS end_usd,
+       s.solution AS solution, st.cust_style AS cust_style, st.cust_name AS cust_name,
+       st.effect_no AS effect_no
+FROM bi_stock st WITH (NOLOCK)
+CROSS APPLY (SELECT CASE
+                    WHEN st.stock_in_date IS NULL THEN st.made_lot_date
+                    WHEN st.made_lot_date IS NULL THEN st.stock_in_date
+                    WHEN st.stock_in_date > st.made_lot_date THEN st.stock_in_date
+                    ELSE st.made_lot_date
+                END AS stock_date) d
+LEFT JOIN #sol s ON s.goods_no = st.goods_no AND s.made_lot = st.made_lot
+WHERE st.st_no = '154'
+ORDER BY age DESC, st.goods_no, st.made_lot;
+
+/* 4. Tổng số lô — con số trên thẻ và trên đầu bảng chi tiết */
+SELECT COUNT(*) AS lots,
+       SUM(CASE WHEN solution IS NULL THEN 1 ELSE 0 END) AS no_solution
+FROM #lots;
+
+DROP TABLE IF EXISTS #sol, #lots;
 `.trim();
 
 /** Tên hàng cho danh sách lô fail (bi_stock ở kho 154 không có tên hàng). */

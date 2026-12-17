@@ -1,5 +1,5 @@
 /** Chuyển các dãy kệ cũ ghi trần ("A1") sang dạng có tên kho ("F3:A1"). Chạy 1 lần. */
-import { query } from './src/db.mjs';
+import { query } from '../../api/src/db.mjs';
 
 const before = await query('SELECT user_id, code FROM swh.user_racks ORDER BY user_id, code');
 console.log('trước:', JSON.stringify(before));
