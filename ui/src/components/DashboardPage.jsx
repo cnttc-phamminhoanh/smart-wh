@@ -1,8 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle, ArrowDownToLine, CheckCircle2, Clock, HelpCircle, Package, PackagePlus, RefreshCw,
-  Search, Trash2, Truck, Undo2, Wallet, Warehouse, Wrench, X,
+  AlertTriangle, ArrowDownToLine, CheckCircle2, Clock, ExternalLink, FileSpreadsheet, GripVertical,
+  HelpCircle, Package, PackagePlus, RefreshCw, Search, Trash2, Truck, Undo2, Wallet, Warehouse,
+  Wrench, X,
 } from 'lucide-react';
 
 import { api } from '../api.js';
@@ -714,6 +715,17 @@ const FAIL_PLAN_ICONS = {
   none: HelpCircle,
 };
 
+/* Trang nghiệp vụ để các bộ phận cập nhật giải pháp xử lý cho từng lô hàng lỗi. */
+const FAIL_SOLUTION_URL = 'http://172.18.1.12:4003/fail_materials/';
+
+/* Ngưỡng chia nhóm tuổi — giữ đúng như câu SQL và như file Excel xuất ra. */
+const FAIL_AGE_FILTERS = {
+  over3m: (age) => age !== null && age > 90,
+  m1to3: (age) => age !== null && age > 30 && age <= 90,
+  over15d: (age) => age !== null && age > 15 && age <= 30,
+  under15d: (age) => age !== null && age <= 15,
+};
+
 /* Bảng chi tiết lô lỗi: 10 cột (tên hàng và mã hàng gộp chung), khai báo theo % để co giãn. */
 const FAIL_COLUMNS = [
   { key: 'item', label: 'db.fail.col.item', width: '19%' },
@@ -735,8 +747,14 @@ const FAIL_COLUMNS = [
  *  - bảng chi tiết từng lô
  */
 function FailKpiPanel({ onClose }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const [query, setQuery] = useState('');
+  /* Bấm vào một dòng kế hoạch / một nhóm tuổi thì bảng chi tiết chỉ còn đúng nhóm đó.
+     Bấm lại (hoặc bấm dòng Tổng, hoặc nút X) thì bỏ lọc. */
+  const [pick, setPick] = useState(null);
+  /* Kéo hộp thoại: dịch chuyển theo con trỏ, để vừa xem thẻ KPI vừa xem hộp thoại. */
+  const [drag, setDrag] = useState({ x: 0, y: 0 });
+  const dragStart = useRef(null);
   const [state, setState] = useState({ data: null, loading: true });
 
   useEffect(() => {
@@ -758,6 +776,27 @@ function FailKpiPanel({ onClose }) {
     };
   }, [onClose]);
 
+  const onDragStart = (event) => {
+    if (event.button !== 0) return;
+    if (event.target.closest('input,button,a,label,select')) return;
+    dragStart.current = { x: event.clientX, y: event.clientY, ox: drag.x, oy: drag.y };
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+  };
+  const onDragMove = (event) => {
+    const from = dragStart.current;
+    if (!from) return;
+    setDrag({ x: from.ox + event.clientX - from.x, y: from.oy + event.clientY - from.y });
+  };
+  const onDragEnd = (event) => {
+    if (!dragStart.current) return;
+    dragStart.current = null;
+    event.currentTarget.releasePointerCapture?.(event.pointerId);
+  };
+
+  const togglePick = (kind, key) => {
+    setPick((cur) => (cur && cur.kind === kind && cur.key === key ? null : { kind, key }));
+  };
+
   const data = state.data;
   const total = Number(data?.total ?? 0);
   const plan = data?.plan ?? [];
@@ -765,12 +804,37 @@ function FailKpiPanel({ onClose }) {
   const ageMax = Math.max(1, ...age.filter((row) => row.key !== 'total').map((row) => row.lots));
 
   const rows = useMemo(() => {
-    const list = data?.rows ?? [];
+    let list = data?.rows ?? [];
+    if (pick) {
+      list = pick.kind === 'plan'
+        ? list.filter((row) => row.solutionKey === pick.key)
+        : list.filter((row) => FAIL_AGE_FILTERS[pick.key]?.(row.age) ?? true);
+    }
     const needle = query.trim().toLowerCase();
     if (!needle) return list;
     return list.filter((row) => [row.item, row.matNo, row.matLot, row.style, row.buyer, row.solution, row.category]
       .some((value) => String(value ?? '').toLowerCase().includes(needle)));
-  }, [data, query]);
+  }, [data, pick, query]);
+
+  const pickLabel = !pick
+    ? ''
+    : pick.kind === 'plan'
+      ? t(`db.fail.plan.${pick.key}`)
+      : t(`db.fail.age.${pick.key}`);
+
+  const exportExcel = () => {
+    const link = document.createElement('a');
+    link.href = api.failExportUrl({
+      plan: pick?.kind === 'plan' ? pick.key : '',
+      age: pick?.kind === 'age' ? pick.key : '',
+      q: query.trim(),
+      lang,
+    });
+    link.download = '';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
 
   const cell = (row, col) => {
     const value = row[col.key];
@@ -817,22 +881,31 @@ function FailKpiPanel({ onClose }) {
   };
 
   return createPortal(
-    <div className="po-modal-root" role="dialog" aria-modal="true" aria-label={t('db.kpi.fail')}>
+    <div
+      className="po-modal-root db-fail-root"
+      role="dialog"
+      aria-modal="true"
+      aria-label={t('db.kpi.fail')}
+      data-moved={drag.x || drag.y ? 'true' : undefined}
+    >
       <div className="po-modal-backdrop" onClick={onClose} aria-hidden="true" />
-      <section className="po-modal db-kpi-modal db-fail-modal">
-        <header className="db-kpi-head">
+      <section
+        className="po-modal db-kpi-modal db-fail-modal"
+        style={{ transform: `translate(${drag.x}px, ${drag.y}px)` }}
+      >
+        <header
+          className="db-kpi-head"
+          onPointerDown={onDragStart}
+          onPointerMove={onDragMove}
+          onPointerUp={onDragEnd}
+          onPointerCancel={onDragEnd}
+          title={t('db.fail.dragHint')}
+        >
+          <GripVertical size={13} className="db-fail-grip" />
           <h3>{t('db.kpi.fail')}</h3>
           <span className="db-kpi-total">
             {state.loading && !data ? '…' : formatNumber(data?.total ?? 0)} {t('db.kpi.count')}
           </span>
-          <label className="db-search">
-            <Search size={13} />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t('db.fail.search')}
-            />
-          </label>
           <button type="button" className="db-kpi-close" onClick={onClose} title={t('db.kpi.close')}>
             <X size={13} />
           </button>
@@ -848,12 +921,22 @@ function FailKpiPanel({ onClose }) {
                 }
                 const share = total ? Math.round((row.lots / total) * 100) : 0;
                 const PlanIcon = FAIL_PLAN_ICONS[row.key];
+                const active = pick?.kind === 'plan' && pick.key === row.key;
                 return (
                   <li
                     key={row.sortNo}
                     className="db-fail-plan-row"
                     data-sol={row.key}
-                    data-zero={row.lots === 0 ? 'true' : undefined}
+                    data-active={active ? 'true' : undefined}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => togglePick('plan', row.key)}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        togglePick('plan', row.key);
+                      }
+                    }}
                     title={row.solution}
                   >
                     <span className="db-fail-plan-icon">{PlanIcon ? <PlanIcon size={12} strokeWidth={2.2} /> : null}</span>
@@ -867,6 +950,16 @@ function FailKpiPanel({ onClose }) {
                 );
               })}
             </ul>
+            <a
+              className="db-fail-note"
+              href={FAIL_SOLUTION_URL}
+              target="_blank"
+              rel="noreferrer"
+              title={FAIL_SOLUTION_URL}
+            >
+              <ExternalLink size={11} />
+              {t('db.fail.planNote')}
+            </a>
           </section>
 
           <section className="db-fail-card" data-panel="age">
@@ -875,8 +968,25 @@ function FailKpiPanel({ onClose }) {
               {age.map((row) => {
                 const isTotal = row.key === 'total';
                 const share = isTotal || !total ? null : Math.round((row.lots / total) * 100);
+                const active = pick?.kind === 'age' && pick.key === row.key;
                 return (
-                  <div key={row.key} className="db-fail-bar" data-age={isTotal ? undefined : row.key} data-total={isTotal ? 'true' : undefined}>
+                  <div
+                    key={row.key}
+                    className="db-fail-bar"
+                    data-age={isTotal ? undefined : row.key}
+                    data-total={isTotal ? 'true' : undefined}
+                    data-active={active ? 'true' : undefined}
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => (isTotal ? setPick(null) : togglePick('age', row.key))}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault();
+                        if (isTotal) setPick(null);
+                        else togglePick('age', row.key);
+                      }
+                    }}
+                  >
                     <span className="db-fail-bar-label">
                       {!isTotal && <i className="db-fail-dot" data-sol={row.key} />}
                       {t(`db.fail.age.${row.key}`)}
@@ -901,7 +1011,41 @@ function FailKpiPanel({ onClose }) {
         </div>
 
         <div className="db-fail-detail">
-          <h4>{t('db.fail.detailTitle')} <span className="db-fail-detail-count">{t('db.detail.rows', { n: formatNumber(rows.length) })}</span></h4>
+          <div className="db-fail-detail-head">
+            <h4>
+              {t('db.fail.detailTitle')}
+              <span className="db-fail-detail-count">{t('db.detail.rows', { n: formatNumber(rows.length) })}</span>
+            </h4>
+            {pick && (
+              <button
+                type="button"
+                className="db-fail-chip"
+                data-kind={pick.kind}
+                onClick={() => setPick(null)}
+                title={t('db.fail.clearFilter')}
+              >
+                <span>{pickLabel}</span>
+                <X size={10} />
+              </button>
+            )}
+            <label className="db-search db-fail-search">
+              <Search size={12} />
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder={t('db.fail.search')}
+              />
+            </label>
+            <button
+              type="button"
+              className="db-fail-export"
+              onClick={exportExcel}
+              title={t('db.fail.exportTitle')}
+            >
+              <FileSpreadsheet size={13} />
+              <span>{t('table.export')}</span>
+            </button>
+          </div>
           <div className="db-fail-detail-body">
             <table className="db-table db-kpi-table db-fail-table">
               <colgroup>

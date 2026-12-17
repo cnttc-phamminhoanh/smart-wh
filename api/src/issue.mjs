@@ -19,15 +19,19 @@ const NOT_PRINTED = '未打印';
 const PRINTED = '已打印';
 const SYNC_LIMIT = 800;
 const SYNC_GAP_MS = 45_000;
+/* Cửa sổ ngày: chỉ phiếu có ngày phiếu trong WINDOW_DAYS ngày gần nhất mới vào danh sách.
+   Bỏ điều kiện duyệt ERP (sheet_sta) nên cần chặn phiếu quá cũ (def03 nhiều phiếu cũ
+   vẫn để 未打印, nếu không chặn sẽ kéo về hàng nghìn phiếu từ 2019). */
+const WINDOW_DAYS = 90;
 
 let lastSync = 0;
 
 const keyOf = (sheetNo) => String(sheetNo ?? '').trim();
 
 /**
- * Đồng bộ phiếu mới: lấy các phiếu đã ra lệnh mà ERP còn ghi là CHƯA duyệt
- * (scm_out1.sheet_sta khác '1') và ứng dụng chưa biết.
- * Phiếu nào bên ERP đã duyệt rồi thì bỏ khỏi danh sách chờ (nếu còn treo ở app).
+ * Đồng bộ phiếu mới: lấy các phiếu đã ra lệnh mà ứng dụng chưa biết.
+ * KHÔNG xét trạng thái duyệt bên ERP (scm_out1.sheet_sta) nữa: phiếu ERP đã duyệt
+ * vẫn hiện, miễn là đầu phiếu còn 未打印 (chưa in) và ngày phiếu nằm trong WINDOW_DAYS.
  */
 export const syncIssueNotices = async ({ force = false } = {}) => {
   const now = Date.now();
@@ -35,9 +39,10 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
   lastSync = now;
   try {
     /* Dọn thông báo đã hết việc, để bảng swh.issue_notice chỉ còn phiếu đang chờ:
-       - ERP đã duyệt xong (sheet_sta = '1')
        - phiếu đã in (def03 = 已打印) — màn hình cũng không hiện nữa
        - phiếu không còn tồn tại bên ERP (bị xoá hoặc đổi số)
+       - phiếu đã cũ hơn WINDOW_DAYS ngày
+       Không dọn theo sheet_sta nữa (ERP đã duyệt vẫn giữ).
        Chỉ dọn 'new' và 'seen'; dòng 'approved' giữ lại làm lịch sử duyệt của app. */
     await query(`
       DELETE n
@@ -52,11 +57,11 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
             SELECT 1 FROM dbo.scm_out1 h WITH (NOLOCK)
             WHERE h.sheet_no = n.sheet_no
               AND (
-                ISNULL(h.sheet_sta, '') = '1'
-                OR ISNULL(h.def03, '') = @printed
+                ISNULL(h.def03, '') = @printed
+                OR h.sheet_date < DATEADD(DAY, -@days, GETDATE())
               )
           )
-        )`, { printed: PRINTED });
+        )`, { printed: PRINTED, days: WINDOW_DAYS });
 
     const rows = await query(`
       INSERT INTO swh.issue_notice (sheet_no, sheet_type, status, notified_at)
@@ -65,8 +70,8 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
       FROM dbo.scm_out1 h WITH (NOLOCK)
       WHERE LEFT(h.sheet_no, 5) = @prefix
         AND h.rem LIKE @released
-        AND ISNULL(h.sheet_sta, '') <> '1'
         AND ISNULL(h.def03, '') = @notPrinted
+        AND h.sheet_date >= DATEADD(DAY, -@days, GETDATE())
         AND NOT EXISTS (SELECT 1 FROM swh.issue_notice n WHERE n.sheet_no = h.sheet_no)
         AND NOT EXISTS (
           SELECT 1 FROM dbo.scm_out2 d WITH (NOLOCK)
@@ -79,6 +84,7 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
       released: `${RELEASED}%`,
       ready: LINE_READY,
       notPrinted: NOT_PRINTED,
+      days: WINDOW_DAYS,
     });
     return { skipped: false, added: rows.length };
   } catch (error) {
@@ -87,7 +93,7 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
   }
 };
 
-/** Đếm nhanh cho huy hiệu trên tab (chỉ phiếu chưa in, giống danh sách). */
+/** Đếm nhanh cho huy hiệu trên tab (chỉ phiếu chưa in + trong cửa sổ ngày, giống danh sách). */
 export const issueSummary = async () => {
   const rows = await query(`
     SELECT
@@ -98,8 +104,10 @@ export const issueSummary = async () => {
     FROM swh.issue_notice n
     WHERE EXISTS (
       SELECT 1 FROM dbo.scm_out1 h WITH (NOLOCK)
-      WHERE h.sheet_no = n.sheet_no AND ISNULL(h.def03, '') = @notPrinted
-    )`, { notPrinted: NOT_PRINTED });
+      WHERE h.sheet_no = n.sheet_no
+        AND ISNULL(h.def03, '') = @notPrinted
+        AND h.sheet_date >= DATEADD(DAY, -@days, GETDATE())
+    )`, { notPrinted: NOT_PRINTED, days: WINDOW_DAYS });
   const row = rows[0] ?? {};
   return {
     new: Number(row.fresh) || 0,
@@ -124,13 +132,16 @@ export const listIssues = async ({
     skip,
     take,
     notPrinted: NOT_PRINTED,
+    days: WINDOW_DAYS,
   };
 
   const where = `
     WHERE (@status = '' OR n.status = @status)
       AND EXISTS (
         SELECT 1 FROM dbo.scm_out1 h1 WITH (NOLOCK)
-        WHERE h1.sheet_no = n.sheet_no AND ISNULL(h1.def03, '') = @notPrinted
+        WHERE h1.sheet_no = n.sheet_no
+          AND ISNULL(h1.def03, '') = @notPrinted
+          AND h1.sheet_date >= DATEADD(DAY, -@days, GETDATE())
       )
       AND (
         @q = ''

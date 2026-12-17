@@ -7,6 +7,7 @@ import {
 } from './issue.mjs';
 import { listNotices, markNoticesRead, sendInboundRequest } from './notices.mjs';
 import { getPoDetail, getPoList, searchGoodsTypes } from './po-service.mjs';
+import { buildFailWorkbook } from './fail-export.mjs';
 import { buildPoWorkbook } from './po-export.mjs';
 import {
   MIN_PASSWORD_LENGTH,
@@ -670,8 +671,32 @@ apiRouter.get('/dashboard/kpi/fail', async (req, res, next) => {
   }
 });
 
-/** Xếp một nhóm PO lên một ô kệ của kho đang chọn (một lần cho cả nhóm). */
-apiRouter.put('/warehouse/:wh/place', requireWrite, async (req, res) => {
+/*
+ * Xuất Excel bảng chi tiết lô lỗi đúng bộ lọc đang xem (nhóm giải pháp / nhóm tuổi / từ khoá).
+ * Bộ lọc do giao diện gửi lên nên file tải về khớp đúng những dòng đang thấy.
+ */
+apiRouter.get('/dashboard/kpi/fail/export', async (req, res, next) => {
+  if (!sqlData()) {
+    res.status(503).json({ error: { code: 'DB_OFF', message: 'Chưa cấu hình dữ liệu ERP.' } });
+    return;
+  }
+  try {
+    const { buffer, fileName } = await buildFailWorkbook({
+      plan: req.query.plan ?? '',
+      age: req.query.age ?? '',
+      q: req.query.q ?? '',
+      lang: req.query.lang ?? 'vi',
+    });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
+  } catch (err) {
+    next(err);
+  }
+});
+
+/** Xếp một nhóm PO lên một ô kệ của kho đang chọn (một lần cho cả nhóm). */apiRouter.put('/warehouse/:wh/place', requireWrite, async (req, res) => {
   const wh = normalizeWarehouse(req.params.wh ?? req.body?.wh);
   try {
     const result = await placeEntries(wh, req.body?.loc, req.body?.entries, req.user.username, req.body?.on);

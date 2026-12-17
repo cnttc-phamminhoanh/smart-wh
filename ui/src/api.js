@@ -156,6 +156,13 @@ export const api = {
   },
   /* Thẻ lô hàng lỗi: kế hoạch xử lý + cảnh báo tuổi tồn + danh sách chi tiết (kho 154). */
   failPanel: (signal) => request('/api/dashboard/kpi/fail', { signal }),
+  /* Tải Excel bảng chi tiết lô lỗi đúng bộ lọc đang xem (giải pháp / nhóm tuổi / từ khoá). */
+  failExportUrl: (params) => `/api/dashboard/kpi/fail/export${toQuery({
+    plan: params?.plan || undefined,
+    age: params?.age || undefined,
+    q: params?.q || undefined,
+    lang: params?.lang || undefined,
+  })}`,
   dashboardDetail: (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}, signal) => {
     const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize) });
     if (q) params.set('q', q);
