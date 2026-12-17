@@ -14,6 +14,9 @@ import { query } from './db.mjs';
 const PREFIX = 'WLAGI';
 const RELEASED = '已下达';
 const LINE_READY = '已下达';
+/* def03 của đầu phiếu: 未打印 = chưa in, 已打印 = đã in. Chỉ hiện phiếu chưa in. */
+const NOT_PRINTED = '未打印';
+const PRINTED = '已打印';
 const SYNC_LIMIT = 800;
 const SYNC_GAP_MS = 45_000;
 
@@ -31,15 +34,29 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
   if (!force && now - lastSync < SYNC_GAP_MS) return { skipped: true, added: 0 };
   lastSync = now;
   try {
-    /* ERP duyệt xong (sheet_sta = '1') thì thông báo chờ duyệt ở app không còn cần nữa */
+    /* Dọn thông báo đã hết việc, để bảng swh.issue_notice chỉ còn phiếu đang chờ:
+       - ERP đã duyệt xong (sheet_sta = '1')
+       - phiếu đã in (def03 = 已打印) — màn hình cũng không hiện nữa
+       - phiếu không còn tồn tại bên ERP (bị xoá hoặc đổi số)
+       Chỉ dọn 'new' và 'seen'; dòng 'approved' giữ lại làm lịch sử duyệt của app. */
     await query(`
       DELETE n
       FROM swh.issue_notice n
-      WHERE n.status = 'new'
-        AND EXISTS (
-          SELECT 1 FROM dbo.scm_out1 h WITH (NOLOCK)
-          WHERE h.sheet_no = n.sheet_no AND ISNULL(h.sheet_sta, '') = '1'
-        )`);
+      WHERE n.status IN ('new', 'seen')
+        AND (
+          NOT EXISTS (
+            SELECT 1 FROM dbo.scm_out1 h WITH (NOLOCK)
+            WHERE h.sheet_no = n.sheet_no
+          )
+          OR EXISTS (
+            SELECT 1 FROM dbo.scm_out1 h WITH (NOLOCK)
+            WHERE h.sheet_no = n.sheet_no
+              AND (
+                ISNULL(h.sheet_sta, '') = '1'
+                OR ISNULL(h.def03, '') = @printed
+              )
+          )
+        )`, { printed: PRINTED });
 
     const rows = await query(`
       INSERT INTO swh.issue_notice (sheet_no, sheet_type, status, notified_at)
@@ -49,13 +66,20 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
       WHERE LEFT(h.sheet_no, 5) = @prefix
         AND h.rem LIKE @released
         AND ISNULL(h.sheet_sta, '') <> '1'
+        AND ISNULL(h.def03, '') = @notPrinted
         AND NOT EXISTS (SELECT 1 FROM swh.issue_notice n WHERE n.sheet_no = h.sheet_no)
         AND NOT EXISTS (
           SELECT 1 FROM dbo.scm_out2 d WITH (NOLOCK)
           WHERE d.sheet_no = h.sheet_no AND ISNULL(d.project_no, '') <> @ready
         )
       ORDER BY h.sheet_date DESC`,
-    { limit: SYNC_LIMIT, prefix: PREFIX, released: `${RELEASED}%`, ready: LINE_READY });
+    {
+      limit: SYNC_LIMIT,
+      prefix: PREFIX,
+      released: `${RELEASED}%`,
+      ready: LINE_READY,
+      notPrinted: NOT_PRINTED,
+    });
     return { skipped: false, added: rows.length };
   } catch (error) {
     /* Thiếu quyền / ERP bận thì thôi, lần sau đồng bộ tiếp — không chặn màn hình */
@@ -63,15 +87,19 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
   }
 };
 
-/** Đếm nhanh cho huy hiệu trên tab. */
+/** Đếm nhanh cho huy hiệu trên tab (chỉ phiếu chưa in, giống danh sách). */
 export const issueSummary = async () => {
   const rows = await query(`
     SELECT
-      SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS fresh,
-      SUM(CASE WHEN status = 'seen' THEN 1 ELSE 0 END) AS seen,
-      SUM(CASE WHEN status = 'approved' THEN 1 ELSE 0 END) AS approved,
-      SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected
-    FROM swh.issue_notice`);
+      SUM(CASE WHEN n.status = 'new' THEN 1 ELSE 0 END) AS fresh,
+      SUM(CASE WHEN n.status = 'seen' THEN 1 ELSE 0 END) AS seen,
+      SUM(CASE WHEN n.status = 'approved' THEN 1 ELSE 0 END) AS approved,
+      SUM(CASE WHEN n.status = 'rejected' THEN 1 ELSE 0 END) AS rejected
+    FROM swh.issue_notice n
+    WHERE EXISTS (
+      SELECT 1 FROM dbo.scm_out1 h WITH (NOLOCK)
+      WHERE h.sheet_no = n.sheet_no AND ISNULL(h.def03, '') = @notPrinted
+    )`, { notPrinted: NOT_PRINTED });
   const row = rows[0] ?? {};
   return {
     new: Number(row.fresh) || 0,
@@ -95,10 +123,15 @@ export const listIssues = async ({
     status: wantStatus,
     skip,
     take,
+    notPrinted: NOT_PRINTED,
   };
 
   const where = `
     WHERE (@status = '' OR n.status = @status)
+      AND EXISTS (
+        SELECT 1 FROM dbo.scm_out1 h1 WITH (NOLOCK)
+        WHERE h1.sheet_no = n.sheet_no AND ISNULL(h1.def03, '') = @notPrinted
+      )
       AND (
         @q = ''
         OR n.sheet_no LIKE @q
@@ -110,7 +143,7 @@ export const listIssues = async ({
 
   const rows = await query(`
     SELECT n.sheet_no, n.status, n.notified_at, n.seen_at, n.acted_by, n.acted_at, n.note,
-           h.sheet_date, h.rem, h.create_user, e.emp_name AS created_by_name,
+           h.sheet_date, h.rem, h.create_user, h.def04 AS mo_no, e.emp_name AS created_by_name,
            l.line_count, l.mat_count, l.mat_first, l.lot_count, l.lot_first,
            l.qty_sum, l.unit_first, l.unit_count
     FROM swh.issue_notice n
@@ -146,6 +179,7 @@ export const listIssues = async ({
       note: row.note,
       sheet_date: row.sheet_date,
       rem: row.rem,
+      mo_no: row.mo_no ?? '',
       create_user: row.create_user,
       created_by_name: row.created_by_name ?? '',
       line_count: Number(row.line_count) || 0,

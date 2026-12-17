@@ -6,6 +6,24 @@
  */
 
 /**
+ * Ngày nằm trong số lô (yymmdd), dùng chung cho thẻ "lô IQC lỗi".
+ * Số lô thường bắt đầu bằng yymmdd; nếu 2 ký tự đầu là 12/02 hoặc ký tự đầu là A/B
+ * thì phần ngày dịch sang phải 1 ký tự. Không đọc được ngày thì lot_date = NULL.
+ */
+const lotDateApply = (col) => {
+  const plain = `left(${col},2) not in ('12','02') and left(${col},1) not in ('A','B')`;
+  return `
+cross apply (select p = '20'
+  + case when ${plain} then substring(${col},1,2) else substring(${col},2,2) end
+  + case when ${plain} then substring(${col},3,2) else substring(${col},4,2) end
+  + case when ${plain} then substring(${col},5,2) else substring(${col},6,2) end) d
+cross apply (select lot_date = case when len(d.p) = 8 and isdate(d.p) = 1 then convert(date, d.p, 112) end) x`.trim();
+};
+
+/** Lô quá 5 năm coi như đã xử lý xong, không tính vào thẻ lô lỗi. */
+const LOT_MIN_DATE = 'DATEFROMPARTS(YEAR(GETDATE()) - 4, 1, 1)';
+
+/**
  * Câu SQL danh sách PO — 30 ngày trước và 30 ngày sau hôm nay.
  *
  * Bản 12/2026 (theo câu SQL điều chỉnh của khách):
@@ -311,21 +329,39 @@ SELECT @early_usd = early_usd FROM OPENQUERY([rds], '
     AND DATEDIFF(DAY, o.del_date, n1.sheet_date) <= -7');
 
 DECLARE @fail_lot_count int;
-DECLARE @period char(6) = CONVERT(CHAR(6), DATEADD(MONTH, -1, GETDATE()), 112);
+/* Gọi ERP một lần qua OPENQUERY (giống câu SQL của khách) — nếu join thẳng qua linked server
+   từng dòng thì câu lệnh chạy quá 60 giây. */
 SELECT @fail_lot_count = COUNT(*)
 FROM (
-  SELECT st.goods_no, st.made_lot
-  FROM bi_stock st WITH (NOLOCK)
-  WHERE st.st_no = '154' AND st.end_qty > 0
-    AND EXISTS (SELECT 1
-                FROM [rds].[erp_t8_gi].dbo.pur_in2 b WITH (NOLOCK)
-                JOIN [rds].[erp_t8_gi].dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
-                WHERE b.st_no = '154' AND a.sheet_sta = '1'
-                  AND b.goods_no = st.goods_no AND b.made_lot = st.made_lot)
-  UNION
-  SELECT v.item_code, v.lot_no
-  FROM [rds].[erp_t8_gi].dbo.v_cutoff_four_in_one_snapshot v WITH (NOLOCK)
-  WHERE v.period_key = @period AND v.source_code = 'T8_WH' AND v.category_code = 'IQC_FAIL' AND v.balance_qty > 0
+  SELECT u.goods_no, u.made_lot
+  FROM (
+    /* Nguồn 1: lô còn tồn kho 154 và đã có phiếu nhập 154 */
+    SELECT l.goods_no, l.made_lot
+    FROM OPENQUERY([rds], '
+        SELECT DISTINCT b.goods_no, b.made_lot
+        FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+        JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
+        WHERE b.st_no = ''154'' AND a.sheet_sta = ''1''
+          AND b.goods_no LIKE ''M[1-6]%'' AND LEN(b.made_lot) > 0') l
+    JOIN (SELECT DISTINCT goods_no, made_lot
+          FROM bi_stock WITH (NOLOCK)
+          WHERE st_no = '154' AND end_qty > 0 AND goods_no LIKE 'M[1-6]%') st
+      ON st.goods_no = l.goods_no AND st.made_lot = l.made_lot
+    UNION
+    /* Nguồn 2: lô còn tồn trong snapshot IQC_FAIL tháng trước */
+    SELECT s.goods_no, s.made_lot
+    FROM OPENQUERY([rds], '
+        SELECT DISTINCT b.goods_no, b.made_lot
+        FROM erp_t8_gi.dbo.v_cutoff_four_in_one_snapshot v WITH (NOLOCK)
+        JOIN erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+          ON b.sheet_no = v.sheet_no AND b.sheet_id = v.sheet_id
+        WHERE v.period_key = CONVERT(CHAR(6), DATEADD(MONTH, -1, GETDATE()), 112)
+          AND v.source_code = ''T8_WH'' AND v.category_code = ''IQC_FAIL''
+          AND v.balance_qty > 0
+          AND b.goods_no LIKE ''M[1-6]%'' AND LEN(b.made_lot) > 0') s
+  ) u
+  ${lotDateApply('u.made_lot')}
+  WHERE x.lot_date >= ${LOT_MIN_DATE}
 ) t;
 
 DECLARE @due_week_lot_count int;
@@ -404,25 +440,44 @@ where o.close_sw = 0 and o1.close_sw = 0 and o.sheet_sta = 1 and p.close_sw = 0 
                   where n.pur_no = o.sheet_no and n.pur_id = o.sheet_id)
 `.trim();
 
-/** Lô IQC FAIL đang còn hàng ở kho 154 (đã có phiếu nhập 154) — chạy trên máy chủ BI. */
+/**
+ * Lô IQC FAIL đang còn hàng ở kho 154 (đã có phiếu nhập 154) — chạy trên máy chủ BI.
+ */
 export const FAIL_154_LOTS_SQL = `
-select st.goods_no as mat_no, st.made_lot as mat_lot, st.end_qty as qty
-from bi_stock st with (nolock)
-where st.st_no = '154' and st.end_qty > 0
-  and exists (select 1
-              from [rds].[erp_t8_gi].dbo.pur_in2 b with (nolock)
-              join [rds].[erp_t8_gi].dbo.pur_in1 a with (nolock) on a.sheet_no = b.sheet_no
-              where b.st_no = '154' and a.sheet_sta = '1'
-                and b.goods_no = st.goods_no and b.made_lot = st.made_lot)
+select l.goods_no as mat_no, l.made_lot as mat_lot, st.end_qty as qty
+from OPENQUERY([rds], '
+    SELECT DISTINCT b.goods_no, b.made_lot
+    FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+    JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
+    WHERE b.st_no = ''154'' AND a.sheet_sta = ''1''
+      AND b.goods_no LIKE ''M[1-6]%'' AND LEN(b.made_lot) > 0') l
+join bi_stock st with (nolock)
+  on st.goods_no = l.goods_no and st.made_lot = l.made_lot
+ and st.st_no = '154' and st.end_qty > 0
+${lotDateApply('l.made_lot')}
+where x.lot_date >= ${LOT_MIN_DATE}
 `.trim();
 
-/** Lô IQC FAIL còn tồn trong snapshot tháng trước — chạy trên máy chủ BI (linked server [rds]). */
+/**
+ * Lô IQC FAIL còn tồn trong snapshot tháng trước — chạy trên máy chủ BI (linked server [rds]).
+ * Số lô lấy từ phiếu nhập (pur_in2) nối theo sheet_no/sheet_id, không lấy lot_no của view,
+ * và bỏ lô quá 5 năm giống kho 154.
+ */
 export const FAIL_SNAPSHOT_LOTS_SQL = `
-declare @period char(6) = convert(char(6), dateadd(month, -1, getdate()), 112);
-select v.item_code as mat_no, v.lot_no as mat_lot, v.balance_qty as qty, v.item_name as mat_name
-from [rds].[erp_t8_gi].dbo.v_cutoff_four_in_one_snapshot v with (nolock)
-where v.period_key = @period and v.source_code = 'T8_WH' and v.category_code = 'IQC_FAIL'
-  and v.balance_qty > 0
+select s.goods_no as mat_no, s.made_lot as mat_lot, s.balance_qty as qty, s.item_name as mat_name
+from OPENQUERY([rds], '
+    SELECT b.goods_no, b.made_lot,
+           SUM(v.balance_qty) AS balance_qty, MAX(v.item_name) AS item_name
+    FROM erp_t8_gi.dbo.v_cutoff_four_in_one_snapshot v WITH (NOLOCK)
+    JOIN erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+      ON b.sheet_no = v.sheet_no AND b.sheet_id = v.sheet_id
+    WHERE v.period_key = CONVERT(CHAR(6), DATEADD(MONTH, -1, GETDATE()), 112)
+      AND v.source_code = ''T8_WH'' AND v.category_code = ''IQC_FAIL''
+      AND v.balance_qty > 0
+      AND b.goods_no LIKE ''M[1-6]%'' AND LEN(b.made_lot) > 0
+    GROUP BY b.goods_no, b.made_lot') s
+${lotDateApply('s.made_lot')}
+where x.lot_date >= ${LOT_MIN_DATE}
 `.trim();
 
 /** Tên hàng cho danh sách lô fail (bi_stock ở kho 154 không có tên hàng). */

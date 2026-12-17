@@ -148,15 +148,15 @@ const DETAIL_COLUMNS = {
   /* Bảng nằm nửa chiều rộng (~750px) với 10 cột. Khai báo theo % để khi cửa sổ hẹp
      (khoảng 1280px) bảng co lại theo khung thay vì bị cắt mất cột cuối. */
   receipts: [
-    { key: 'info', label: 'db.col.info', width: '15.2%', info: true },
-    { key: 'matNoName', label: 'db.col.matNoName', width: '13.9%', merged: true },
-    { key: 'pmcDate', label: 'db.col.pmc', width: '9.1%', date: true },
-    { key: 'supplyDate', label: 'db.col.supply', width: '9.1%', date: true },
-    { key: 'rcvDate', label: 'db.col.rcv', width: '10.5%', date: true, sub: true },
-    { key: 'amount', label: 'db.col.amount', width: '10.2%', num: true, money: true, title: 'db.col.amountFull' },
-    { key: 'po', label: 'db.col.po', width: '14.5%', po: true },
-    { key: 'gap', label: 'db.col.gap', width: '8%', gap: true, title: 'db.col.gapFull' },
-    { key: 'status', label: 'db.col.status', width: '9.5%', status: true, center: true },
+    { key: 'info', label: 'db.col.info', width: '14.8%', info: true },
+    { key: 'matNoName', label: 'db.col.matNoName', width: '13%', merged: true },
+    { key: 'pmcDate', label: 'db.col.pmc', width: '9.6%', date: true },
+    { key: 'supplyDate', label: 'db.col.supply', width: '9.6%', date: true },
+    { key: 'rcvDate', label: 'db.col.rcv', width: '11%', date: true, sub: true },
+    { key: 'amount', label: 'db.col.amount', width: '10.4%', num: true, money: true, center: true, title: 'db.col.amountFull' },
+    { key: 'po', label: 'db.col.po', width: '14.4%', po: true },
+    { key: 'gap', label: 'db.col.gap', width: '7.4%', gap: true, title: 'db.col.gapFull' },
+    { key: 'status', label: 'db.col.status', width: '10.4%', status: true, center: true },
   ],
   stock: [
     { key: 'style', label: 'db.col.style', width: '12%' },
@@ -173,15 +173,17 @@ const DETAIL_COLUMNS = {
    Số lô của ERP dài (ví dụ 250915006-54-G-F189) nên cột Mat Lot. rộng hơn bản Excel.
    Cột Kho cho biết hàng đang nằm ở 101 (kho chính) hay 122 (đã nhận, chưa chuyển sang 101). */
 const STOCK_COLUMNS_ERP = [
-  { key: 'info', label: 'db.col.info', width: '14%', info: true, lot: true },
-  { key: 'matNoName', label: 'db.col.matNoName', width: '17%', merged: true },
-  { key: 'wh', label: 'db.col.wh', width: '10%', plain: true },
-  { key: 'poWhDate', label: 'db.col.poWh', width: '13.5%', date: true },
-  { key: 'days', label: 'db.col.days', width: '8.5%', num: true },
-  { key: 'qty', label: 'db.col.qty', width: '12%', num: true, unit: true },
-  /* Ngày tạo lô (made_lot_date) nằm giữa SL tồn và Thành tiền; tuổi lô + lý do tồn ở các dòng dưới. */
-  { key: 'lotDate', label: 'db.col.lotDate', width: '12.5%', lotDate: true, title: 'db.col.lotDateFull' },
-  { key: 'usd', label: 'db.col.amount', width: '12.5%', num: true, money: true, title: 'db.col.amountFull' },
+  { key: 'info', label: 'db.col.info', width: '18%', info: true, lot: true },
+  { key: 'matNoName', label: 'db.col.matNoName', width: '13%', merged: true },
+  /* Cột Kho: chỉ hiện tên kho theo ngôn ngữ đang dùng (mã 101/122 để trong tooltip). */
+  { key: 'wh', label: 'db.col.wh', width: '10.5%', whName: true },
+  /* Gộp "Ngày nhập kho" và "Ngày tồn": ngày ở dòng trên, số ngày tồn ở dòng dưới. */
+  { key: 'poWhDate', label: 'db.col.poWhDays', width: '13.5%', date: true, age: true, title: 'db.col.poWhDaysFull' },
+  { key: 'qty', label: 'db.col.qty', width: '12.5%', num: true, unit: true, center: true },
+  { key: 'lotDate', label: 'db.col.updDate', width: '12.5%', date: true, padLeft: true, title: 'db.col.updDateFull' },
+  /* Ghi chú của bộ phận kinh doanh (lý do tồn trong bi_stock_reason). */
+  { key: 'reason', label: 'db.col.salesNote', width: '10%', note: true, title: 'db.col.salesNoteFull' },
+  { key: 'usd', label: 'db.col.amount', width: '10%', num: true, money: true, center: true, title: 'db.col.amountFull' },
 ];
 
 /**
@@ -264,6 +266,18 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
     }
     if (col.date) {
       const text = formatDate(value);
+      /* Gộp ngày nhập kho + số ngày tồn trong cùng một ô. */
+      if (col.age) {
+        const days = row.days;
+        return (
+          <span className="db-cell-date" title={[text, days !== null && days !== undefined ? `${formatNumber(days)} ${t('db.daysUnit')}` : ''].filter(Boolean).join(' · ')}>
+            <span>{text}</span>
+            {days !== null && days !== undefined && (
+              <small className="db-cell-age">{formatNumber(days)} {t('db.daysUnit')}</small>
+            )}
+          </span>
+        );
+      }
       const qty = Number(row.qty);
       if (!col.sub || !Number.isFinite(qty) || !qty) return text;
       const unit = row.unit ? ` ${row.unit}` : '';
@@ -319,13 +333,28 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
       );
     }
     if (col.num) return value === null || value === undefined ? '–' : formatNumber(value);
-    if (col.plain) {
+    /* Cột Kho: chỉ hiện tên kho, cho phép xuống 2 dòng để tiếng Anh / tiếng Trung không bị cắt. */
+    if (col.whName) {
       if (!value) return <span className="db-muted">–</span>;
-      const name = WH_CODES.includes(String(value)) ? t(`db.wh.${value}`) : '';
+      const known = WH_CODES.includes(String(value));
+      const name = known ? t(`db.wh.${value}`) : String(value);
+      /* Kho dự trữ: tên dài nên tách "dự trữ" xuống dòng dưới thay vì để nó tự ngắt giữa từ. */
+      const sub = known ? t(`db.wh.${value}sub`) : '';
+      const subText = sub && sub !== `db.wh.${value}sub` ? sub : '';
       return (
-        <span className="db-cell-wh-cell" title={name ? `${value} - ${name}` : String(value)}>
-          <b className={`db-cell-wh${value === '122' ? ' is-tmp' : ''}`}>{value}</b>
-          {name && <small>{name}</small>}
+        <span className="db-cell-whname" title={`${value} - ${[name, subText].filter(Boolean).join(' ')}`}>
+          <b>{name}</b>
+          {subText && <small>{subText}</small>}
+        </span>
+      );
+    }
+    /* Ghi chú của bộ phận kinh doanh: nhãn vàng nhạt, cắt đuôi bằng dấu …, rê chuột xem đầy đủ. */
+    if (col.note) {
+      const text = String(value ?? '').replace(/\s+/g, ' ').trim();
+      if (!text) return <span className="db-muted">–</span>;
+      return (
+        <span className="db-cell-note" title={text}>
+          <em className="db-cell-reason">{text}</em>
         </span>
       );
     }
@@ -387,7 +416,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
           <thead>
             <tr>
               {columns.map((col) => (
-                <th key={col.key} className={[col.num || col.gap ? 'is-num' : '', col.center ? 'is-mid' : '', col.money ? 'is-money' : '', col.po ? 'is-po' : ''].filter(Boolean).join(' ')} title={t(col.title ?? col.label)}>{t(col.label)}</th>
+                <th key={col.key} className={[col.num || col.gap ? 'is-num' : '', col.center ? 'is-mid' : '', col.money ? 'is-money' : '', col.po ? 'is-po' : '', col.padLeft ? 'is-padl' : ''].filter(Boolean).join(' ')} title={t(col.title ?? col.label)}>{t(col.label)}</th>
               ))}
             </tr>
           </thead>
@@ -403,6 +432,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
                       col.money ? 'is-money' : '',
                       col.po ? 'is-po' : '',
                       col.key === 'matNo' || col.key === 'style' || col.key === 'matLot' ? 'is-code' : '',
+                      col.padLeft ? 'is-padl' : '',
                     ].filter(Boolean).join(' ')}
                   >
                     {renderCell(row, col)}
