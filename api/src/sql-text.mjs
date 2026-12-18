@@ -461,6 +461,7 @@ SELECT @early_usd = early_usd FROM OPENQUERY([rds], '
     AND n1.sheet_sta = ''1'' AND n.sheet_sta = ''1''
     AND n1.sheet_date >= DATEADD(MONTH, DATEDIFF(MONTH, 0, GETDATE()) - 5, 0)
     AND n1.sheet_date <  DATEADD(MONTH, DATEDIFF(MONTH, 0, GETDATE()) + 1, 0)
+    AND LEFT(o.goods_no, 2) IN (''M1'',''M2'',''M3'',''M4'',''M5'',''M6'')
     AND DATEDIFF(DAY, o.del_date, n1.sheet_date) <= -3');
 
 DECLARE @fail_lot_count int;
@@ -507,6 +508,7 @@ select n1.sheet_date as rcv_date,
        o.sheet_no as po_no,
        o.goods_no as mat_no,
        n.def02 as style,
+       p.req_date as pmc_date,
        o.del_date as due_date,
        n.sheet_qty as qty,
        isnull(n.unit_no, o.unit_no) as unit_no,
@@ -526,6 +528,9 @@ where p.close_sw = 0 and p1.close_sw = 0
   and n1.sheet_sta = '1' and n.sheet_sta = '1'
   and n1.sheet_date >= dateadd(month, datediff(month, 0, getdate()) - 5, 0)
   and n1.sheet_date <  dateadd(month, datediff(month, 0, getdate()) + 1, 0)
+  /* Chỉ NPL M1–M6 như câu SQL của khách: vài chục lô mã N… (bao bì/khác) không thuộc
+     phạm vi dashboard nên phải loại, nếu không biểu đồ nhóm hàng không cộng đủ bằng tổng. */
+  and left(o.goods_no, 2) in ('M1','M2','M3','M4','M5','M6')
   and datediff(day, o.del_date, n1.sheet_date) <= -3
 `.trim();
 

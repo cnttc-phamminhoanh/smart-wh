@@ -46,6 +46,8 @@ const KPI_COLUMN_SETS = {
     { key: 'style', label: 'db.col.style', width: 88 },
     { key: 'matNoName', label: 'db.col.matNoName', merged: true },
     { key: 'poNo', label: 'db.col.po', width: 124, code: true, po: true },
+    /* Ngày PMC cần hàng và ngày NCC hẹn giao là 2 mốc khác nhau — để cạnh nhau cho dễ đối chiếu. */
+    { key: 'pmcDate', label: 'db.col.pmc', width: 96, date: true },
     { key: 'dueDate', label: 'db.kpi.col.dueDate', width: 100, date: true },
     { key: 'rcvDate', label: 'db.kpi.col.rcvDate', width: 100, date: true },
     { key: 'qtyUnit', label: 'db.kpi.col.qtyUnit', width: 96, num: true, center: true },
@@ -490,7 +492,7 @@ const KPI_CACHE = new Map();
 const KPI_PENDING = new Map();
 
 function loadKpiDetail(params) {
-  const key = `${params.kind}|${params.q}|${params.page}|${params.pageSize}`;
+  const key = `${params.kind}|${params.q}|${params.page}|${params.pageSize}|${params.group ?? ''}|${params.bucket ?? ''}|${params.mat ?? ''}`;
   if (KPI_CACHE.has(key)) return Promise.resolve(KPI_CACHE.get(key));
   if (KPI_PENDING.has(key)) return KPI_PENDING.get(key);
   const request = api.kpiDetail(params)
@@ -505,6 +507,142 @@ function loadKpiDetail(params) {
 }
 
 /**
+ * Biểu đồ của thẻ "giá trị lô giao sớm": bảng số liệu theo TỪNG MÃ M (M1–M6) và 4 mức
+ * giao sớm, mỗi nhóm hàng một khối riêng. Ô càng đậm = càng nhiều lô.
+ * Bấm một ô để bảng chi tiết chỉ còn đúng mã M + mức sớm đó; bấm mã M hoặc bấm tên mức
+ * sớm ở đầu cột để lọc riêng từng thứ.
+ */
+const EARLY_SECTIONS = [
+  { group: 'garment', mats: ['M1', 'M2', 'M3'] },
+  { group: 'toy', mats: ['M4', 'M5', 'M6'] },
+];
+/* Màu 4 mức sớm lấy đúng thang cảnh báo đang dùng ở kho (xanh → vàng → cam → đỏ đất). */
+const EARLY_TONE = { lt7: '#4f9a6d', '7to10': '#b08a17', '10to15': '#b3692b', gt15: '#c14b4b' };
+
+function EarlyChart({ panel, pick, onPick }) {
+  const { t } = useI18n();
+  /* Số liệu đang xem: số lô hay giá trị tiền. */
+  const [metric, setMetric] = useState('lots');
+  const buckets = panel?.buckets ?? [];
+  const mats = panel?.mats ?? [];
+  const groups = panel?.groups ?? [];
+  const cellAt = useMemo(() => new Map(
+    (panel?.cells ?? []).map((cell) => [`${cell.mat}|${cell.bucket}`, cell]),
+  ), [panel]);
+  const amountOf = (key) => (metric === 'usd' ? (key?.amount ?? 0) : (key?.lots ?? 0));
+  const max = Math.max(1, ...(panel?.cells ?? []).map(amountOf));
+  const show = (key) => (metric === 'usd'
+    ? formatUsd(key?.amount ?? 0)
+    : formatNumber(key?.lots ?? 0));
+  const cellOf = (mat, bucket) => cellAt.get(`${mat}|${bucket}`) ?? { lots: 0, amount: 0 };
+  const isCellOn = (mat, bucket) => pick.mat === mat && pick.bucket === bucket;
+
+  return (
+    <section className="db-early">
+      <header className="db-early-head">
+        <h4>{t('db.early.title')}</h4>
+        <div className="db-early-metric">
+          {['lots', 'usd'].map((key) => (
+            <button
+              key={key}
+              type="button"
+              data-on={metric === key ? 'true' : undefined}
+              onClick={() => setMetric(key)}
+            >
+              {t(`db.early.metric.${key}`)}
+            </button>
+          ))}
+        </div>
+        {(pick.mat || pick.bucket) && (
+          <button type="button" className="db-early-clear" onClick={() => onPick({ mat: '', bucket: '' })}>
+            {pick.mat || ''}
+            {pick.mat && pick.bucket ? ' · ' : ''}
+            {pick.bucket ? t(`db.early.bucket.${pick.bucket}`) : ''}
+            <X size={10} />
+          </button>
+        )}
+      </header>
+
+      <div className="db-early-card">
+        <div className="db-early-srow db-early-bhead">
+          <span className="db-early-lead">{t('db.early.mat')}</span>
+          {buckets.map((bucket) => (
+            <button
+              key={bucket.key}
+              type="button"
+              className="db-early-b"
+              data-on={pick.bucket === bucket.key && !pick.mat ? 'true' : undefined}
+              onClick={() => onPick({ mat: '', bucket: pick.bucket === bucket.key ? '' : bucket.key })}
+              title={`${t(`db.early.bucket.${bucket.key}`)} · ${formatNumber(bucket.lots)} ${t('db.unit.lot')} · ${formatUsd(bucket.amount)}`}
+            >
+              {t(`db.early.bucket.${bucket.key}`)}
+            </button>
+          ))}
+          <span className="db-early-tot is-head">{t('db.early.total')}</span>
+        </div>
+
+        {EARLY_SECTIONS.map((section) => {
+          const group = groups.find((row) => row.group === section.group);
+          return (
+            <div className="db-early-block" key={section.group}>
+              <div className="db-early-sec" data-group={section.group}>
+                <i />
+                <span>{t(`db.early.group.${section.group}`)}</span>
+                <b>{formatNumber(group?.lots ?? 0)} {t('db.unit.lot')}</b>
+                <em>{formatUsd(group?.amount ?? 0)}</em>
+              </div>
+              {section.mats.map((mat) => {
+                const row = mats.find((item) => item.mat === mat);
+                return (
+                  <div className="db-early-srow" key={mat}>
+                    <button
+                      type="button"
+                      className="db-early-mat"
+                      data-on={pick.mat === mat && !pick.bucket ? 'true' : undefined}
+                      onClick={() => onPick({ mat: pick.mat === mat ? '' : mat, bucket: '' })}
+                      title={`${mat} · ${formatNumber(row?.lots ?? 0)} ${t('db.unit.lot')} · ${formatUsd(row?.amount ?? 0)}`}
+                    >
+                      {mat}
+                    </button>
+                    {buckets.map((bucket) => {
+                      const cell = cellOf(mat, bucket.key);
+                      const value = amountOf(cell);
+                      /* Ô càng nhiều lô thì nền càng đậm — liếc là thấy chỗ nào nặng nhất. */
+                      const alpha = value ? 10 + Math.round((value / max) * 28) : 0;
+                      return (
+                        <span className="db-early-cellwrap" key={bucket.key}>
+                          <button
+                            type="button"
+                            className="db-early-pill"
+                            data-on={isCellOn(mat, bucket.key) ? 'true' : undefined}
+                            data-zero={value ? undefined : 'true'}
+                            style={{ '--tone': EARLY_TONE[bucket.key], '--a': `${alpha}%` }}
+                            onClick={() => onPick(isCellOn(mat, bucket.key)
+                              ? { mat: '', bucket: '' }
+                              : { mat, bucket: bucket.key })}
+                            title={`${mat} · ${t(`db.early.bucket.${bucket.key}`)} · ${formatNumber(cell.lots)} ${t('db.unit.lot')} · ${formatUsd(cell.amount)}`}
+                          >
+                            {value ? show(cell) : '–'}
+                          </button>
+                        </span>
+                      );
+                    })}
+                    <span className="db-early-tot">
+                      <b>{show(row)}</b>
+                      <em>{metric === 'usd' ? `${formatNumber(row?.lots ?? 0)} ${t('db.unit.lot')}` : formatUsd(row?.amount ?? 0)}</em>
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/**
  * Bảng chi tiết mở ra khi bấm một thẻ KPI (tồn kho / giao sớm / tồn > 1 tháng / sắp về 1 tuần).
  * Dữ liệu lấy từ /api/dashboard/kpi/detail (mua hàng thật trong ERP), mỗi trang 50 dòng.
  */
@@ -513,7 +651,11 @@ function KpiDetailPanel({ kind, onClose }) {
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
   const [page, setPage] = useState(1);
-  const [state, setState] = useState({ rows: [], total: null, pages: 1, totalAmount: 0, loading: true });
+  /* Thẻ giao sớm: mã M + mức sớm đang lọc (bấm từ biểu đồ). */
+  const [pick, setPick] = useState({ mat: '', bucket: '' });
+  const [state, setState] = useState({
+    rows: [], total: null, pages: 1, totalAmount: 0, panel: null, loading: true,
+  });
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -525,12 +667,15 @@ function KpiDetailPanel({ kind, onClose }) {
 
   useEffect(() => {
     setPage(1);
+    setPick({ mat: '', bucket: '' });
   }, [kind]);
 
   useEffect(() => {
     let alive = true;
     setState((prev) => ({ ...prev, loading: true }));
-    loadKpiDetail({ kind, q: term, page, pageSize: 50 })
+    loadKpiDetail({
+      kind, q: term, page, pageSize: 50, mat: pick.mat, bucket: pick.bucket,
+    })
       .then((result) => {
         if (!alive) return;
         setState({
@@ -538,6 +683,7 @@ function KpiDetailPanel({ kind, onClose }) {
           total: result.total ?? 0,
           pages: result.pages ?? 1,
           totalAmount: result.totalAmount ?? 0,
+          panel: result.panel ?? null,
           loading: false,
         });
       })
@@ -545,7 +691,15 @@ function KpiDetailPanel({ kind, onClose }) {
         if (alive) setState((prev) => ({ ...prev, loading: false }));
       });
     return () => { alive = false; };
-  }, [kind, term, page]);
+  }, [kind, term, page, pick.mat, pick.bucket]);
+
+  /* Bấm lại đúng ô đang chọn (hoặc nút X) thì bỏ lọc. */
+  const togglePick = (next) => {
+    setPage(1);
+    setPick((current) => (
+      current.mat === next.mat && current.bucket === next.bucket ? { mat: '', bucket: '' } : next
+    ));
+  };
 
   /* Mỗi thẻ có bộ cột riêng, khớp với dữ liệu mà API trả về cho thẻ đó. */
   const columns = useMemo(() => KPI_COLUMN_SETS[kind] ?? KPI_COLUMN_SETS.stock, [kind]);
@@ -639,6 +793,9 @@ function KpiDetailPanel({ kind, onClose }) {
             <X size={13} />
           </button>
         </header>
+        {kind === 'early' && state.panel && (
+          <EarlyChart panel={state.panel} pick={pick} onPick={togglePick} />
+        )}
         <div className="db-kpi-body">
           <table className="db-table db-kpi-table">
             <colgroup>

@@ -45,15 +45,25 @@ export const SLOT_COLORS = [
   { key: 'brown', hex: '#8a5a3b' },
 ];
 
-/** Mã màu → mã hex; màu lạ hoặc để trống thì trả về rỗng để bên gọi tự chọn màu xoay vòng. */
-export const colorHex = (key) => SLOT_COLORS.find((item) => item.key === key)?.hex ?? '';
+/** Một PO có thể mang nhiều màu, lưu dạng "red,blue" — tách ra danh sách mã màu. */
+export const colorKeys = (value) => String(value ?? '')
+  .split(',')
+  .map((item) => item.trim())
+  .filter(Boolean);
+
+/**
+ * Mã màu → mã hex; nhiều màu thì lấy màu đầu để tô vạch nhận diện.
+ * Màu lạ hoặc để trống thì trả về rỗng để bên gọi tự chọn màu xoay vòng.
+ */
+export const colorHex = (value) => SLOT_COLORS.find((item) => item.key === colorKeys(value)[0])?.hex ?? '';
 
 /**
  * Màu lưu dưới dạng mã (white, red...) để đổi ngôn ngữ vẫn đúng.
- * Dữ liệu cũ có thể là chữ tự do → không có trong từ điển thì hiện nguyên văn.
+ * Nhiều màu thì nối bằng dấu chấm giữa; dữ liệu cũ có thể là chữ tự do → hiện nguyên văn.
  */
-export const colorLabel = (value, t) => {
-  if (!value) return '';
-  const text = t(`wh.colorName.${value}`);
-  return text.startsWith('wh.colorName.') ? value : text;
-};
+export const colorLabel = (value, t) => colorKeys(value)
+  .map((key) => {
+    const text = t(`wh.colorName.${key}`);
+    return text.startsWith('wh.colorName.') ? key : text;
+  })
+  .join(' · ');

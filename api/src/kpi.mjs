@@ -105,6 +105,8 @@ const loadEarly = async () => {
     matNo: row.mat_no ?? '',
     matName: '',
     poNo: row.po_no ?? '',
+    /* Ngày PMC yêu cầu (pur_plan2.req_date) — khác ngày NCC hẹn giao ở cột dueDate. */
+    pmcDate: isoDate(row.pmc_date),
     dueDate: isoDate(row.due_date),
     rcvDate: isoDate(row.rcv_date),
     qty: num(row.qty),
@@ -163,6 +165,86 @@ const fillNames = async (rows) => {
 
 /* Thứ tự nhóm tuổi tồn kho của hàng lỗi — dùng khoá dịch ở giao diện. */
 const AGE_KEYS = { 1: 'over3m', 2: 'm1to3', 3: 'over15d', 4: 'under15d', 5: 'total' };
+
+/*
+ * Thẻ "giá trị lô giao sớm": thống kê theo TỪNG MÃ M (M1–M6) và 4 mức giao sớm:
+ * dưới 7 ngày (3–6), 7–10, 11–15, trên 15. Cận trên thuộc nhóm dưới, nên mỗi lô
+ * chỉ nằm đúng một nhóm: 10 ngày → 7–10, 15 ngày → 11–15 (nhãn vẫn ghi 10–15).
+ * M1–M3 = hàng may mặc, M4–M6 = hàng đồ chơi — chỉ dùng để gom tiêu đề nhóm.
+ */
+const EARLY_MAT_KEYS = ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'];
+const EARLY_BUCKET_KEYS = ['lt7', '7to10', '10to15', 'gt15'];
+const EARLY_GROUP_HEAD = { garment: ['M1', 'M2', 'M3'], toy: ['M4', 'M5', 'M6'] };
+
+const earlyMatOf = (matNo) => {
+  const head = String(matNo ?? '').slice(0, 2).toUpperCase();
+  return EARLY_MAT_KEYS.includes(head) ? head : '';
+};
+
+const earlyGroupOf = (matNo) => {
+  const head = earlyMatOf(matNo);
+  if (!head) return '';
+  return EARLY_GROUP_HEAD.garment.includes(head) ? 'garment' : 'toy';
+};
+
+const earlyBucketOf = (days) => {
+  const value = Number(days) || 0;
+  if (value < 7) return 'lt7';
+  if (value <= 10) return '7to10';
+  if (value <= 15) return '10to15';
+  return 'gt15';
+};
+
+/**
+ * Biểu đồ thẻ giao sớm: mỗi mã M một hàng, 4 cột mức sớm, kèm dòng tổng.
+ * `cells` = số lô + giá trị của từng ô (mã M × mức sớm) để giao diện vẽ bảng màu.
+ */
+const earlyPanelOf = (rows) => {
+  const matAt = new Map(EARLY_MAT_KEYS.map((mat) => [
+    mat, { mat, group: earlyGroupOf(mat), lots: 0, amount: 0 },
+  ]));
+  const mats = EARLY_MAT_KEYS.map((mat) => matAt.get(mat));
+  const buckets = EARLY_BUCKET_KEYS.map((key) => ({ key, lots: 0, amount: 0 }));
+  const bucketAt = new Map(buckets.map((bucket) => [bucket.key, bucket]));
+  const groups = ['garment', 'toy'].map((group) => ({ group, lots: 0, amount: 0 }));
+  const groupAt = new Map(groups.map((group) => [group.group, group]));
+  /* ô = mã M × mức sớm */
+  const cells = new Map();
+  let lots = 0;
+  let amount = 0;
+  rows.forEach((row) => {
+    const mat = matAt.get(earlyMatOf(row.matNo));
+    const bucket = bucketAt.get(earlyBucketOf(row.earlyDays));
+    if (!mat || !bucket) return;
+    const money = Number(row.amountRaw ?? row.amount) || 0;
+    const key = `${mat.mat}|${bucket.key}`;
+    const cell = cells.get(key) ?? { mat: mat.mat, bucket: bucket.key, lots: 0, amount: 0 };
+    cell.lots += 1;
+    cell.amount += money;
+    cells.set(key, cell);
+    mat.lots += 1;
+    mat.amount += money;
+    bucket.lots += 1;
+    bucket.amount += money;
+    const group = groupAt.get(mat.group);
+    if (group) {
+      group.lots += 1;
+      group.amount += money;
+    }
+    lots += 1;
+    amount += money;
+  });
+  const rounded = [...cells.values()]
+    .map((cell) => ({ ...cell, amount: round2(cell.amount) }))
+    .sort((a, b) => (EARLY_MAT_KEYS.indexOf(a.mat) - EARLY_MAT_KEYS.indexOf(b.mat))
+      || (EARLY_BUCKET_KEYS.indexOf(a.bucket) - EARLY_BUCKET_KEYS.indexOf(b.bucket)));
+  mats.forEach((mat) => { mat.amount = round2(mat.amount); });
+  buckets.forEach((bucket) => { bucket.amount = round2(bucket.amount); });
+  groups.forEach((group) => { group.amount = round2(group.amount); });
+  return { mats, buckets, groups, cells: rounded, lots, amount: round2(amount) };
+};
+
+/* Thứ tự nhóm tuổi tồn kho của hàng lỗi — dùng khoá dịch ở giao diện. */
 
 /*
  * 6 nhóm giải pháp xử lý hàng lỗi: giao diện dịch theo khoá nên mỗi ngôn ngữ hiện đúng
@@ -252,15 +334,21 @@ const loadStockLots = async () => {
  * Bảng chi tiết của một thẻ KPI.
  * Trả về cùng bộ khoá với cột mà giao diện khai báo cho từng loại thẻ.
  */
-export const getKpiDetail = async ({ kind = 'stock', q = '', page = 1, pageSize = 50 } = {}) => {
+export const getKpiDetail = async ({
+  kind = 'stock', q = '', page = 1, pageSize = 50, group = '', bucket = '', mat = '',
+} = {}) => {
   const wanted = KPI_KINDS.includes(kind) ? kind : 'stock';
   let rows = [];
+  let panel = null;
 
   if (wanted === 'stock' || wanted === 'aged') {
     rows = await loadStockLots();
     if (wanted === 'aged') rows = rows.filter((row) => row.aged);
   } else if (wanted === 'early') {
     rows = await getList('early', loadEarly);
+    /* Biểu đồ luôn tính trên toàn bộ 6 tháng, không phụ thuộc ô tìm kiếm / nhóm đang lọc,
+       để các cột không nhảy khi người dùng bấm qua lại. */
+    panel = earlyPanelOf(rows);
   } else if (wanted === 'fail') {
     /* Thẻ lô lỗi có khung riêng (biểu đồ + 2 bảng); ở đây chỉ trả danh sách để không vỡ
        nếu còn chỗ gọi đường cũ. */
@@ -270,10 +358,20 @@ export const getKpiDetail = async ({ kind = 'stock', q = '', page = 1, pageSize 
   }
 
   const needle = String(q).trim().toLowerCase();
-  const filtered = needle
+  let filtered = needle
     ? rows.filter((row) => [row.style, row.matNo, row.matName, row.matLot, row.poNo]
       .some((value) => String(value ?? '').toLowerCase().includes(needle)))
     : rows;
+
+  /* Bấm vào một ô của biểu đồ giao sớm thì bảng chỉ còn đúng mã M + mức sớm đó. */
+  if (wanted === 'early' && (group || bucket || mat)) {
+    const wantedMat = EARLY_MAT_KEYS.includes(String(mat).toUpperCase()) ? String(mat).toUpperCase() : '';
+    filtered = filtered.filter((row) => (
+      (!group || earlyGroupOf(row.matNo) === group)
+      && (!wantedMat || earlyMatOf(row.matNo) === wantedMat)
+      && (!bucket || earlyBucketOf(row.earlyDays) === bucket)
+    ));
+  }
 
   const size = Math.min(Math.max(Number(pageSize) || 50, 10), 200);
   const total = filtered.length;
@@ -304,6 +402,7 @@ export const getKpiDetail = async ({ kind = 'stock', q = '', page = 1, pageSize 
     pages,
     page: current,
     totalAmount,
+    panel,
     rows: pageRows.map(stripRow),
   };
 };

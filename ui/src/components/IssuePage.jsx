@@ -69,14 +69,19 @@ export default function IssuePage({ active = true }) {
 
   const load = useCallback(async (signal) => {
     setLoading(true);
+    /* Gắn nhãn bộ lọc vào kết quả: bảng chỉ vẽ khi nhãn khớp bộ lọc đang chọn, nên chuyển
+       tab là không còn thấy lẫn phiếu của tab cũ trong lúc chờ máy chủ. */
+    const key = `${status}|${term}|${page}`;
     try {
       const result = await api.issues({ q: term, status, page, pageSize: 20 }, signal);
-      setData(result);
+      /* Đổi tab trong lúc chờ: kết quả của tab cũ về muộn thì bỏ, không ghi đè danh sách mới. */
+      if (signal?.aborted) return;
+      setData({ ...result, key });
       setError('');
     } catch (err) {
       if (err?.name !== 'AbortError') setError(err?.message || t('issue.loadFail'));
     } finally {
-      setLoading(false);
+      if (!signal?.aborted) setLoading(false);
     }
   }, [term, status, page, t]);
 
@@ -93,7 +98,8 @@ export default function IssuePage({ active = true }) {
     return () => clearTimeout(timer);
   }, [notice]);
 
-  /* Cập nhật tại chỗ: dòng vừa xem chuyển 'Đã xem', số đếm trên tab giảm 1 */
+  /* Cập nhật tại chỗ: dòng vừa xem chuyển 'Đã xem', số đếm trên tab giảm 1.
+     Giữ dòng lại trong danh sách để còn bấm duyệt tiếp — chỉ đổi nhãn trạng thái. */
   const markSeenLocally = (sheetNo) => {
     setData((current) => {
       if (!current) return current;
@@ -168,8 +174,10 @@ export default function IssuePage({ active = true }) {
     requestAnimationFrame(() => searchRef.current?.focus());
   };
 
-  const rows = data?.rows ?? [];
-  const total = data?.total ?? 0;
+  /* Bộ lọc đang chọn — chỉ vẽ dữ liệu nào được tải đúng theo bộ lọc này. */
+  const queryKey = `${status}|${term}|${page}`;
+  const rows = data?.key === queryKey ? (data.rows ?? []) : [];
+  const total = data?.key === queryKey ? (data.total ?? 0) : 0;
   /* Đang tìm: hoặc đang chờ gõ xong, hoặc đang tải lại danh sách theo từ khoá */
   const searchBusy = q.trim() !== term || (loading && Boolean(term));
   const pageSize = data?.pageSize ?? 20;

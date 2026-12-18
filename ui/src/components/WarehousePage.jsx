@@ -11,7 +11,7 @@ import { formatDate, formatNumber } from '../lib/format.js';
 import RequestInboundModal from './RequestInboundModal.jsx';
 import ShelfMoveModal from './ShelfMoveModal.jsx';
 import {
-  colorHex, colorLabel, materialsText, WAREHOUSES, warehouseLabel, warehouseOfLoc,
+  colorHex, colorKeys, colorLabel, materialsText, WAREHOUSES, warehouseLabel, warehouseOfLoc,
 } from '../lib/warehouse.js';
 
 /** Cột nhãn dãy nằm bên trái (<= cột này) là làn trái, bên phải là làn phải. */
@@ -967,7 +967,10 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
                     )}
                     {colorLabel(entry.color, t) && (
                       <span className="wh-note-color">
-                        <i style={{ background: colorHex(entry.color) || '#e6dcf4' }} />
+                        {/* Nhiều màu thì mỗi màu một chấm, đứng trước danh sách tên màu. */}
+                        {colorKeys(entry.color).map((key) => (
+                          <i key={key} style={{ background: colorHex(key) || '#e6dcf4', marginRight: 3 }} />
+                        ))}
                         {colorLabel(entry.color, t)}
                       </span>
                     )}

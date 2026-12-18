@@ -206,7 +206,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
     setDetails((current) => ({
       ...current,
       [index]: {
-        unit: defaultUnitFor(items[index]), qty: '', color: '', note: '',
+        unit: defaultUnitFor(items[index]), qty: '', colors: [], note: '',
         ...(current[index] ?? {}),
         ...patch,
       },
@@ -251,6 +251,12 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
   const [ready, setReady] = useState(false);
   const [boot, setBoot] = useState(false);
   /**
+   * `true` = sơ đồ đang dùng là bản vừa lấy từ máy chủ ở lần mở này.
+   * Bản lưu trong bộ nhớ (WH_CACHE) có thể đã cũ — thiếu hàng vừa xếp và thiếu
+   * mức đầy vừa đặt, nên chỉ được vẽ để nhìn, KHÔNG được dùng để gợi ý ô.
+   */
+  const [fresh, setFresh] = useState(false);
+  /**
    * Ô đang chọn nháy cùng một nhịp: mỗi lần danh sách ô thay đổi thì cho tất cả
    * ô khởi động lại animation trong cùng một khung hình, nên không bị lệch pha.
    */
@@ -267,6 +273,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
     setOpenRacks(new Set());
     /* Cho phép gợi ý ô trống chạy lại theo sơ đồ của kho mới. */
     setReady(false);
+    setFresh(false);
     /* Kho đã từng mở: vẽ ngay bằng bản trong bộ nhớ, không hiện màn hình chờ. */
     const cached = WH_CACHE.get(wh);
     if (cached) {
@@ -289,6 +296,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
         setMyRacks(racks);
         setData(layout);
         setBoot(true);
+        setFresh(true);
         /* Kho còn lại nạp sẵn ngầm để lần chuyển tab sau là tức thì. */
         const other = WAREHOUSES.find((code) => code !== wh);
         if (other && !WH_CACHE.has(other)) {
@@ -447,8 +455,14 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
   };
 
   // Có dữ liệu + cấu hình dãy kệ lần đầu → gợi ý ngay theo số PO đang chọn.
+  /**
+   * Chỉ gợi ý khi sơ đồ đã là bản mới lấy từ máy chủ (`fresh`).
+   * Nếu gợi ý bằng bản trong bộ nhớ thì ô vừa đặt kín 100% (hoặc vừa xếp hàng)
+   * vẫn bị hệ thống chọn và nháy, dù đã hết chỗ.
+   */
   useEffect(() => {
-    if (ready || !boot || !cells.length) return;
+    if (ready || !boot || !fresh || !cells.length) return;
+    if (touched) return;
     const first = Math.max(1, Math.min(need, freeCount || need));
     const list = suggest(first);
     setPicked(list);
@@ -456,7 +470,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
     setOpenRacks(new Set(pickedOf(list)));
     setReady(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [boot, cells.length, ready]);
+  }, [boot, fresh, cells.length, ready]);
 
   /** Dãy chứa các ô đang chọn. */
   function pickedOf(list) {
@@ -742,7 +756,8 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
             /* Chỉ một trong hai cột được ghi, tuỳ người dùng chọn cuộn hay thùng. */
             rolls: unitOfRow !== 'box' ? noteQty : '',
             boxes: unitOfRow === 'box' ? noteQty : '',
-            color: detail.color ?? '',
+            /* Một PO có thể có nhiều màu (ví dụ vải in 2 màu): lưu thành "red,blue". */
+            color: (detail.colors ?? []).join(','),
             note: detail.note ?? '',
           });
         });
@@ -798,6 +813,21 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
       : current));
   };
 
+  /**
+   * Ghi mức đầy vừa lưu vào sơ đồ đang giữ trong bộ nhớ, để lần mở sau
+   * không đọc phải bản cũ (ô đã kín 100% vẫn bị gợi ý).
+   */
+  const applyFill = (locs) => {
+    const saved = {};
+    locs.forEach((loc) => { saved[loc] = fillStep.pct[loc] ?? 0; });
+    const patch = (layout) => (layout
+      ? { ...layout, fill: { ...(layout.fill ?? {}), ...saved } }
+      : layout);
+    setData((current) => patch(current));
+    const entry = WH_CACHE.get(wh);
+    if (entry?.layout) WH_CACHE.set(wh, { ...entry, layout: patch(entry.layout) });
+  };
+
   /** Lưu mức độ đầy cho tất cả ô vừa xếp rồi đóng. */
   const saveFillStep = async () => {
     if (!fillStep || busy) return;
@@ -807,6 +837,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
       for (const loc of fillStep.locs) {
         await api.setSlotFill(wh, loc, fillStep.pct[loc] ?? 0);
       }
+      applyFill(fillStep.locs);
       setBusy(false);
       closeAfterPlace(false);
     } catch (err) {
@@ -1122,15 +1153,17 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
                   >
                     <div className="pk-po-top">
                       <b>{row.po_no}</b>
+                      {row.po_id != null && <span className="pk-po-id">ID {row.po_id}</span>}
                       {locs.length > 0 && (
-                        <span className="pk-po-loc">
-                          {locs.length > 1
-                            ? `${locs.length} ${t('wh.slotWord')}`
-                            : `#${picked.indexOf(locs[0]) + 1} · ${shortLoc(locs[0])}`}
+                        /* Góc phải trên: chỉ nói đang đặt vào mấy ô; mã ô xem ở ô "#" bên dưới. */
+                        <span className="pk-po-loc" title={locs.map(shortLoc).join(', ')}>
+                          {`${locs.length} ${t('wh.slotWord')}`}
                         </span>
                       )}
                     </div>
-                    <span className="pk-po-mat">{row.mat_no}</span>
+                    <div className="pk-po-sub">
+                      <span className="pk-po-mat">{row.mat_no}</span>
+                    </div>
                     <span className="pk-po-name">{row.mat_name}</span>
                     <span className="pk-po-qty">
                       {t('wh.poQty')}: <b>{formatNumber(row.po_qty)}</b>
@@ -1159,8 +1192,14 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
                           }}
                         />
                         {added.map((extra) => (
-                          <span className="pk-po-chip" key={extra}>
-                            #{picked.indexOf(extra) + 1} · {shortLoc(extra)}
+                          <span
+                            className="pk-po-chip"
+                            key={extra}
+                            /* Số tròn = ô thứ mấy trong đợt xếp này, khớp với số trên sơ đồ kho. */
+                            title={t('wh.slotNoTip', { n: picked.indexOf(extra) + 1 })}
+                          >
+                            <b className="pk-po-chip-no">{picked.indexOf(extra) + 1}</b>
+                            {shortLoc(extra)}
                             <button
                               type="button"
                               aria-label={t('wh.remove')}
@@ -1265,21 +1304,30 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
                               </div>
                             </div>
                             <div className="pk-colors">
-                              <span className="pk-detail-label">{t('wh.color')}</span>
-                              <div className="pk-color-list" role="group" aria-label={t('wh.color')}>
-                                {COLORS.map((item) => (
-                                  <button
-                                    type="button"
-                                    key={item.key}
-                                    className="pk-color"
-                                    data-on={detail.color === item.key}
-                                    style={{ '--c': item.hex }}
-                                    title={t(`wh.colorName.${item.key}`)}
-                                    aria-label={t(`wh.colorName.${item.key}`)}
-                                    aria-pressed={detail.color === item.key}
-                                    onClick={() => setDetail(index, { color: detail.color === item.key ? '' : item.key })}
-                                  />
-                                ))}
+                              <span className="pk-detail-label" title={t('wh.colorMulti')}>{t('wh.color')}</span>
+                              <div className="pk-color-list" role="group" aria-label={t('wh.color')} title={t('wh.colorMulti')}>
+                                {COLORS.map((item) => {
+                                  const chosen = (detail.colors ?? []).includes(item.key);
+                                  return (
+                                    <button
+                                      type="button"
+                                      key={item.key}
+                                      className="pk-color"
+                                      data-on={chosen}
+                                      style={{ '--c': item.hex }}
+                                      title={t(`wh.colorName.${item.key}`)}
+                                      aria-label={t(`wh.colorName.${item.key}`)}
+                                      aria-pressed={chosen}
+                                      /* Bấm là bật/tắt màu đó — chọn được nhiều màu cùng lúc. */
+                                      onClick={() => {
+                                        const now = detail.colors ?? [];
+                                        setDetail(index, {
+                                          colors: chosen ? now.filter((key) => key !== item.key) : [...now, item.key],
+                                        });
+                                      }}
+                                    />
+                                  );
+                                })}
                               </div>
                             </div>
                             <label className="pk-note">

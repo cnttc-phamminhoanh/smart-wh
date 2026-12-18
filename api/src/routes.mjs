@@ -652,6 +652,9 @@ apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {
       q: req.query.q ?? '',
       page: req.query.page,
       pageSize: req.query.pageSize,
+      group: req.query.group ?? '',
+      bucket: req.query.bucket ?? '',
+      mat: req.query.mat ?? '',
     }));
   } catch (err) {
     next(err);

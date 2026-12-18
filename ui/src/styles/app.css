@@ -5862,8 +5862,8 @@ button.pk-date:hover {
 .pk-po-top {
   display:flex;
   align-items:center;
-  justify-content:space-between;
-  gap:6px;
+  justify-content:flex-start;
+  gap:4px;
   line-height:1.35;
 }
 .pk-po-top b {
@@ -5876,16 +5876,41 @@ button.pk-date:hover {
   text-overflow:ellipsis;
   white-space:nowrap;
 }
-.pk-po-loc {
+/* ID của PO: cùng tông với số PO, đứng liền sau, ngăn bằng dấu chấm nhỏ. */
+.pk-po-id {
+  flex:none;
   font-size:9px;
   font-weight:800;
+  letter-spacing:.01em;
+  color:#6a5a85;
+  white-space:nowrap;
+}
+.pk-po-id::before {
+  content:'·';
+  margin:0 3px 0 1px;
+  color:#c3b6d8;
+}
+/* Dòng phụ: mã hàng. */
+.pk-po-sub {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  min-width:0;
+}
+/* Góc phải trên: số ô sẽ đặt, không kèm danh sách mã ô. */
+.pk-po-loc {
+  flex:none;
+  margin-left:auto;
+  font-size:8.5px;
+  font-weight:900;
   color:#8a5a00;
   background:#fff5d9;
   border-radius:999px;
-  padding:2px 7px;
+  padding:1px 7px;
   white-space:nowrap;
 }
 .pk-po-mat {
+  flex:none;
   font-size:9.5px;
   font-weight:700;
   color:#9a89b3;
@@ -6236,7 +6261,7 @@ button.pk-date:hover {
   display:inline-flex;
   align-items:center;
   gap:3px;
-  padding:1px 4px 1px 6px;
+  padding:1px 4px 1px 3px;
   border-radius:999px;
   background:#fff5d9;
   border:1px solid #f0d79b;
@@ -6244,6 +6269,19 @@ button.pk-date:hover {
   font-weight:800;
   color:#8a5a00;
   white-space:nowrap;
+}
+/* Số ô trong đợt xếp: cùng kiểu viên tròn với dropdown "Ô" để đọc như một hệ thống số. */
+.pk-po-chip-no {
+  flex:0 0 auto;
+  width:13px;
+  height:13px;
+  border-radius:999px;
+  background:#e79a12;
+  color:#fff;
+  font-size:8px;
+  font-weight:900;
+  display:grid;
+  place-items:center;
 }
 .pk-po-chip button {
   display:grid;
@@ -6921,6 +6959,251 @@ button.pk-date:hover {
 }
 .db-kpi-table tbody tr:hover td {
   background:#f7f1ff;
+}
+
+/* ── Thẻ "giá trị lô giao sớm": bảng số lô theo từng mã M (M1–M6) × mức giao sớm ── */
+.db-early {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+  padding:12px 16px 10px;
+  border-bottom:1px solid var(--line);
+  background:linear-gradient(180deg,#fbf8ff,#fff);
+}
+.db-early-head {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.db-early-head h4 {
+  margin:0;
+  font-size:11px;
+  font-weight:900;
+  color:var(--ink);
+}
+/* Đổi số liệu đang xem: số lô hay giá trị tiền. */
+.db-early-metric {
+  display:inline-flex;
+  gap:2px;
+  padding:2px;
+  border:1px solid var(--line);
+  border-radius:999px;
+  background:#fff;
+}
+.db-early-metric button {
+  padding:3px 10px;
+  border:0;
+  border-radius:999px;
+  background:transparent;
+  font-size:9.5px;
+  font-weight:800;
+  color:#7b6a95;
+  cursor:pointer;
+  white-space:nowrap;
+}
+.db-early-metric button[data-on] {
+  background:#8b5cf6;
+  color:#fff;
+  box-shadow:0 2px 6px #8b5cf63d;
+}
+.db-early-clear {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  margin-left:auto;
+  padding:3px 9px;
+  border:1px solid #e2d3f7;
+  border-radius:999px;
+  background:#f3e8ff;
+  font-size:9.5px;
+  font-weight:800;
+  color:#5f43a8;
+  cursor:pointer;
+}
+/* Khung bảng: một tấm thẻ trắng bo mềm, các dòng ngăn nhau bằng đường kẻ rất nhạt. */
+.db-early-card {
+  display:flex;
+  flex-direction:column;
+  padding:2px 12px 6px;
+  border:1px solid #eee4f8;
+  border-radius:12px;
+  background:#fff;
+  box-shadow:0 1px 2px #6b4fa00d, 0 10px 24px -18px #6b4fa02e;
+}
+.db-early-srow {
+  display:grid;
+  grid-template-columns:46px repeat(4,minmax(0,1fr)) 104px;
+  align-items:center;
+  column-gap:14px;
+  min-height:31px;
+  border-top:1px solid #f4eefb;
+}
+.db-early-bhead {
+  min-height:26px;
+  border-top:0;
+}
+/* Dòng tiêu đề cột: chữ nhỏ, bấm được để lọc riêng mức đó. */
+.db-early-bhead .db-early-b {
+  justify-self:center;
+  height:24px;
+  max-width:100%;
+  padding:0 10px;
+  border:0;
+  border-radius:8px;
+  background:transparent;
+  font-size:9px;
+  font-weight:900;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:#a294b8;
+  cursor:pointer;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  transition:background .12s ease, color .12s ease;
+}
+.db-early-bhead .db-early-b:hover { background:#f8f3ff; color:#6b50a8; }
+.db-early-bhead .db-early-b[data-on] {
+  background:#f3e8ff;
+  color:#5f43a8;
+  box-shadow:inset 0 0 0 1px #e6d9f8;
+}
+.db-early-lead,
+.db-early-tot.is-head {
+  font-size:9px;
+  font-weight:900;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  color:#9b8bb4;
+}
+.db-early-tot.is-head { text-align:right; padding-right:6px; }
+/* Tiêu đề nhóm hàng: dải nền tím rất nhạt, tên nhóm + số lô + giá trị của cả nhóm. */
+.db-early-sec {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  margin:8px 0 2px;
+  padding:4px 9px;
+  border-radius:8px;
+  background:#faf6ff;
+  font-size:9px;
+  font-weight:900;
+  letter-spacing:.03em;
+  text-transform:uppercase;
+  color:#7a5bb8;
+}
+.db-early-block:first-child .db-early-sec { margin-top:0; }
+.db-early-sec i {
+  width:7px;
+  height:7px;
+  border-radius:999px;
+  background:#ff9fbb;
+}
+.db-early-sec b {
+  margin-left:auto;
+  color:#4b3a6b;
+  font-weight:900;
+  font-size:10px;
+  letter-spacing:0;
+  text-transform:none;
+}
+.db-early-sec em {
+  font-style:normal;
+  font-weight:700;
+  font-size:9.5px;
+  letter-spacing:0;
+  text-transform:none;
+  color:#9080aa;
+}
+.db-early-sec[data-group=toy] { color:#2c6f9e; background:#f7fbff; }
+.db-early-sec[data-group=toy] i { background:#8fc9f4; }
+.db-early-mat {
+  justify-self:start;
+  min-width:40px;
+  height:22px;
+  padding:0 7px;
+  border:1px solid #ece2f8;
+  border-radius:6px;
+  background:#faf7ff;
+  font-size:10px;
+  font-weight:900;
+  color:#4b3a6b;
+  cursor:pointer;
+  transition:transform .1s ease, box-shadow .1s ease, background .1s ease;
+}
+.db-early-mat:hover { background:#f4ecff; transform:translateY(-1px); box-shadow:0 3px 8px #6b4fa014; }
+.db-early-mat[data-on] {
+  border-color:#a78bfa;
+  background:#f3e8ff;
+  color:#5f43a8;
+  box-shadow:0 0 0 2px #8b5cf61f;
+}
+/* Ô số liệu: viên số bo mềm, nằm giữa ô nên các cột không dính vào nhau. */
+.db-early-cellwrap {
+  display:flex;
+  justify-content:center;
+  min-width:0;
+}
+.db-early-pill {
+  min-width:50px;
+  max-width:100%;
+  height:24px;
+  padding:0 10px;
+  border:1px solid color-mix(in srgb, var(--tone) 20%, #fff);
+  border-radius:8px;
+  background:color-mix(in srgb, var(--tone) var(--a, 0%), #fff);
+  font-size:10.5px;
+  font-weight:800;
+  font-variant-numeric:tabular-nums;
+  color:color-mix(in srgb, var(--tone) 58%, #2b2338);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  cursor:pointer;
+  transition:transform .12s ease, box-shadow .12s ease, border-color .12s ease;
+}
+.db-early-pill:hover {
+  transform:translateY(-1px);
+  box-shadow:0 5px 12px -4px color-mix(in srgb, var(--tone) 38%, transparent);
+}
+.db-early-pill[data-zero=true] {
+  border-color:#f2eafa;
+  background:#faf7fe;
+  color:#c4b6d6;
+  font-weight:700;
+}
+.db-early-pill[data-on] {
+  border-color:#8b5cf6;
+  box-shadow:0 0 0 2px #8b5cf62b;
+}
+.db-early-tot {
+  display:flex;
+  flex-direction:column;
+  align-items:flex-end;
+  justify-content:center;
+  gap:1px;
+  padding-right:6px;
+  min-width:0;
+}
+.db-early-tot b {
+  font-size:11px;
+  font-weight:900;
+  color:var(--ink);
+  white-space:nowrap;
+}
+.db-early-tot em {
+  font-style:normal;
+  font-size:8.5px;
+  font-weight:700;
+  color:#9485ad;
+  white-space:nowrap;
+}
+@media (max-width:1200px) {
+  .db-early-srow { grid-template-columns:44px repeat(4,minmax(0,1fr)) 92px; column-gap:10px; }
+  .db-early-pill { height:23px; font-size:10px; padding:0 8px; min-width:44px; }
+  .db-early-mat { height:21px; font-size:9.5px; }
+  .db-early-tot b { font-size:10px; }
 }
 
 /* ── Hộp thoại "Số lô hàng lỗi chưa xử lý": kế hoạch xử lý + tuổi tồn + bảng chi tiết ── */
