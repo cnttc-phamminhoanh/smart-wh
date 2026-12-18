@@ -4551,6 +4551,221 @@
 .wh-item-remove:hover {
   background:#ffe0e8;
 }
+/* Nút "chuyển kệ" trong ngăn kéo: cùng cỡ nút bỏ nhưng màu tím để không lẫn với nút xoá. */
+.wh-item-move {
+  width:26px;
+  height:26px;
+  border:none;
+  border-radius:8px;
+  background:#f3edfd;
+  color:var(--violet-ink);
+  display:grid;
+  place-items:center;
+  cursor:pointer;
+  flex:none;
+}
+.wh-item-move:hover {
+  background:#e6d8fb;
+}
+.wh-item-move:disabled {
+  opacity:.45;
+  cursor:default;
+}
+/* Hộp thoại "Chuyển ô kệ" (mới có giao diện). */
+.place-modal.mv-modal {
+  width:min(620px,94vw);
+}
+.mv-body {
+  display:flex;
+  flex-direction:column;
+  gap:9px;
+  padding:12px 16px 4px;
+  min-height:0;
+  flex:1 1 auto;
+}
+.mv-from {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px;
+  padding:9px 11px;
+  border-radius:12px;
+  border:1px dashed #ddc9fb;
+  background:#fbf7ff;
+}
+.mv-label {
+  font-size:10px;
+  font-weight:800;
+  letter-spacing:.02em;
+  color:var(--muted);
+  text-transform:uppercase;
+}
+.mv-from code {
+  padding:2px 7px;
+  border-radius:7px;
+  background:#efe4fd;
+  color:var(--violet-ink);
+  font-size:11.5px;
+  font-weight:900;
+}
+.mv-mat {
+  min-width:0;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+  font-size:11px;
+  font-weight:700;
+  color:var(--ink-2);
+  flex:1 1 120px;
+}
+.mv-on {
+  font-size:10.5px;
+  font-weight:800;
+  color:var(--muted);
+}
+.mv-qty {
+  font-size:10.5px;
+  font-weight:900;
+  color:var(--mint-ink);
+}
+.mv-pick-head {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.mv-free {
+  margin-left:auto;
+  font-size:10.5px;
+  font-weight:800;
+  color:var(--muted);
+}
+.mv-picked {
+  padding:2px 7px;
+  border-radius:7px;
+  background:#e4f7f0;
+  color:var(--mint-ink);
+  font-size:11px;
+  font-weight:900;
+}
+.mv-search {
+  display:flex;
+  align-items:center;
+  gap:7px;
+  height:34px;
+  padding:0 10px;
+  border-radius:10px;
+  border:1px solid var(--line);
+  background:#fdfbff;
+  color:var(--muted);
+}
+.mv-search:focus-within {
+  border-color:#cbb0f2;
+  background:#fff;
+}
+.mv-search input {
+  flex:1 1 auto;
+  min-width:0;
+  border:none;
+  outline:none;
+  background:transparent;
+  font-family:inherit;
+  font-size:12px;
+  font-weight:700;
+  color:var(--ink);
+}
+.mv-list {
+  flex:1 1 auto;
+  min-height:180px;
+  max-height:44vh;
+  overflow:auto;
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(132px,1fr));
+  gap:6px;
+  padding:2px 2px 8px;
+  align-content:start;
+  scrollbar-width:thin;
+  scrollbar-color:#cdb9e7 transparent;
+}
+.mv-opt {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  height:30px;
+  padding:0 9px;
+  border-radius:9px;
+  border:1px solid var(--line);
+  background:#fff;
+  cursor:pointer;
+  font-family:inherit;
+  transition:border-color .14s ease,background .14s ease,box-shadow .14s ease;
+}
+.mv-opt b {
+  font-size:11px;
+  font-weight:800;
+  color:var(--ink);
+  letter-spacing:.01em;
+}
+.mv-opt-tags {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+}
+.mv-opt-tags em {
+  font-style:normal;
+  font-size:9px;
+  font-weight:800;
+  color:var(--coral-ink);
+}
+.mv-opt-tags i {
+  font-style:normal;
+  font-size:9px;
+  font-weight:800;
+  color:var(--mint-ink);
+  background:#e9f8f2;
+  border-radius:999px;
+  padding:1px 6px;
+}
+.mv-opt:hover {
+  border-color:#d9cbf3;
+  background:#fbf7ff;
+}
+.mv-opt[data-on=true] {
+  border-color:#b893ee;
+  background:#f3e9ff;
+  box-shadow:inset 0 0 0 1px #cfb2f5;
+}
+.mv-more {
+  height:28px;
+  border:1px dashed #ddc9fb;
+  border-radius:9px;
+  background:#fbf7ff;
+  color:var(--violet-ink);
+  font-family:inherit;
+  font-size:11px;
+  font-weight:800;
+  cursor:pointer;
+}
+.mv-more:hover {
+  background:#f3e9ff;
+}
+.mv-error {
+  padding:8px 10px;
+  border-radius:9px;
+  background:#fff0f3;
+  color:#b02a3c;
+  font-size:11px;
+  font-weight:700;
+}
+.mv-pending {
+  font-style:normal;
+  font-size:10.5px;
+  font-weight:700;
+  color:var(--muted);
+  max-width:340px;
+  line-height:1.3;
+}
 .wh-zbtn.is-text {
   width:auto;
   height:28px;

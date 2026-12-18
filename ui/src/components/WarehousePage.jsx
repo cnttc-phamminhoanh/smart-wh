@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ChevronDown, ClipboardCheck, Expand, RefreshCw, Search, Shrink, Trash2, X,
+  ArrowRightLeft, ChevronDown, ClipboardCheck, Expand, RefreshCw, Search, Shrink, Trash2, X,
 } from 'lucide-react';
 
 import { api } from '../api.js';
@@ -9,6 +9,7 @@ import { useI18n } from '../lib/i18n.jsx';
 import useAutoRefresh from '../lib/useAutoRefresh.js';
 import { formatDate, formatNumber } from '../lib/format.js';
 import RequestInboundModal from './RequestInboundModal.jsx';
+import ShelfMoveModal from './ShelfMoveModal.jsx';
 import {
   colorHex, colorLabel, materialsText, WAREHOUSES, warehouseLabel, warehouseOfLoc,
 } from '../lib/warehouse.js';
@@ -130,6 +131,8 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
   const [inboundItems, setInboundItems] = useState(null);
   /** Thông báo ngắn sau khi gửi yêu cầu thành công. */
   const [inboundOk, setInboundOk] = useState('');
+  /** PO đang mở hộp thoại "Chuyển ô kệ" (null = đóng). */
+  const [moveEntry, setMoveEntry] = useState(null);
   const fillTimer = useRef(null);
   const planRef = useRef(null);
   /** Sơ đồ kho nào đã tải rồi — đổi tab F3/F10 qua lại thì hiện ngay, không phải chờ. */
@@ -902,6 +905,17 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
                   {entry.on && (
                     <span className="wh-item-date" data-future={entry.on > todayIso}>{formatDate(entry.on)}</span>
                   )}
+                  {/* Chuyển PO sang ô kệ khác — hiện chỉ mở giao diện chọn ô đích. */}
+                  <button
+                    type="button"
+                    className="wh-item-move"
+                    onClick={() => setMoveEntry(entry)}
+                    disabled={busy}
+                    title={t('wh.moveBtn')}
+                    aria-label={t('wh.moveBtn')}
+                  >
+                    <ArrowRightLeft size={13} />
+                  </button>
                   <button
                     type="button"
                     className="wh-item-remove"
@@ -989,6 +1003,14 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
           )}
         </aside>
         </>
+      )}
+
+      {moveEntry && (
+        <ShelfMoveModal
+          entry={moveEntry}
+          fromLoc={openLoc}
+          onClose={() => setMoveEntry(null)}
+        />
       )}
 
       {inboundItems && (
