@@ -84,6 +84,8 @@ group by
  * - Chỉ lấy phiếu tạm nhập / dòng đã xác nhận: n1.sheet_sta = '1' và n.sheet_sta = '1'
  *   (điều kiện khách bổ sung ở bản mới nhất — nhờ vậy dòng đã điều chỉnh không còn bị cộng).
  * - Không đổi điều kiện lọc nào khác so với câu gốc của khách.
+ * - Mốc "PO sớm": nhận trước ngày NCC hẹn giao từ 3 ngày trở lên (đổi từ 7 ngày, 18/12/2026,
+ *   để khớp với thẻ KPI "Giao sớm (6 tháng)" cũng dùng mốc 3 ngày).
  */
 export const RECEIPT_DETAIL_SQL = `
 select
@@ -96,7 +98,7 @@ select
   n1.sheet_date as rcv_date,
   n.sheet_qty as qty,
   n.unit_no as unit,
-  case when datediff(day, o.del_date, isnull(n1.sheet_date, getdate())) <= -7 then N'PO sớm'
+  case when datediff(day, o.del_date, isnull(n1.sheet_date, getdate())) <= -3 then N'PO sớm'
        when datediff(day, o.del_date, isnull(n1.sheet_date, getdate())) > 0   then N'Trễ'
        else N'Bình thường' end as status,
   datediff(day, p.req_date, n1.sheet_date) as gap_days,
@@ -123,7 +125,8 @@ where p.close_sw = 0 and p1.close_sw = 0
 `.trim();
 
 /**
- * Câu SQL gốc cho mọi bảng tồn kho (dashboard + bảng chi tiết của thẻ KPI).
+ * Câu SQL tồn kho dùng cho bảng chi tiết của 2 thẻ KPI "tổng giá trị tồn kho" và
+ * "tồn kho hơn 1 tháng" (bảng "Chi tiết tồn kho" trên dashboard dùng STOCK_DETAIL_SQL ở dưới).
  *
  * - Lấy cả kho 101 và 122 (hàng đã nhận nhưng chưa chuyển sang 101 vẫn tính là tồn).
  * - Mốc ngày `wh_date` = ngày nhập kho chính thức SỚM NHẤT trên phiếu nhận mua
@@ -226,8 +229,155 @@ DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #
  */
 export const STOCK_ALL_LOTS_SQL = stockLotsSql({ matGroupsOnly: false, yearOffset: 3 });
 
-/** Bảng chi tiết tồn kho trên dashboard — bản mới của khách (101 + 122, NPL M1–M6, 5 năm). */
-export const STOCK_DETAIL_SQL = stockLotsSql();
+/**
+ * Bảng "Chi tiết tồn kho" trên dashboard — bản mới của khách (gửi 18/12/2026).
+ *
+ * Khác bản cũ (chỉ kho 101 + 122):
+ * - Lấy thêm kho 154 (hàng IQC FAIL đang giữ) → danh sách tồn đủ 3 kho.
+ * - Cửa sổ 5 năm, và GIỮ cả lô chưa xác định được ngày nhập kho (bản cũ loại bỏ).
+ * - Mốc "ngày nhập kho": kho 154 dùng ngày tồn trong sổ (stock_in_date, thiếu thì ngày tạo lô);
+ *   kho 101/122 dùng ngày phiếu nhận mua SỚM NHẤT; lô chưa có phiếu nhận thì để trống (dấu *).
+ * - "Lý do tồn": kho 154 lấy giải pháp xử lý trên phiếu thông báo mua hàng MỚI NHẤT
+ *   (pur_notice2.def39 → tên trong bas_base_code, code_type = '105'); 101/122 lấy bi_stock_reason.
+ *
+ * Vẫn trả thêm end_usd / is_aged / wh_year vì giao diện cần cột tiền và biểu đồ theo năm.
+ */
+export const STOCK_DETAIL_SQL = `
+SET NOCOUNT ON;
+DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin; DROP TABLE IF EXISTS #sol;
+
+CREATE TABLE #sol (
+  goods_no varchar(50) COLLATE DATABASE_DEFAULT NOT NULL,
+  made_lot varchar(100) COLLATE DATABASE_DEFAULT NULL,
+  solution nvarchar(400) COLLATE DATABASE_DEFAULT NULL
+);
+
+/* 0. Giải pháp xử lý lô hàng lỗi (kho 154): lấy trên phiếu thông báo mua hàng mới nhất của lô.
+      def39 là mã lý do, tra tên trong danh mục bas_base_code (code_type = '105'); không tra được
+      tên thì dùng luôn nội dung def39. Thiếu danh mục thì chỉ mất phần chữ, không hỏng bảng tồn. */
+BEGIN TRY
+  INSERT INTO #sol (goods_no, made_lot, solution)
+  SELECT CAST(s.goods_no AS varchar(50)) COLLATE DATABASE_DEFAULT,
+         CAST(s.made_lot AS varchar(100)) COLLATE DATABASE_DEFAULT,
+         CAST(s.solution AS nvarchar(400)) COLLATE DATABASE_DEFAULT
+  FROM OPENQUERY([rds], '
+      SELECT t.goods_no, t.made_lot, COALESCE(bc.base_name, t.def39) AS solution
+      FROM (
+          SELECT n.goods_no, n.made_lot, n.def39,
+                 ROW_NUMBER() OVER (PARTITION BY n.goods_no, n.made_lot
+                                    ORDER BY n.sheet_no DESC, n.sheet_id DESC) AS rn
+          FROM erp_t8_gi.dbo.pur_notice2 n WITH (NOLOCK)
+          WHERE ISNULL(n.def39, '''') <> '''' AND ISNULL(n.made_lot, '''') <> ''''
+            AND EXISTS (
+                SELECT 1
+                FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+                JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
+                WHERE b.st_no = ''154'' AND a.sheet_sta = ''1''
+                  AND b.goods_no = n.goods_no AND b.made_lot = n.made_lot)
+      ) t
+      OUTER APPLY (
+          SELECT TOP 1 c.base_name
+          FROM erp_t8_gi.dbo.bas_base_code c WITH (NOLOCK)
+          WHERE c.code_type = ''105''
+            AND c.base_code COLLATE Latin1_General_BIN = t.def39 COLLATE Latin1_General_BIN
+      ) bc
+      WHERE t.rn = 1') s;
+END TRY
+BEGIN CATCH
+  /* Không truy vấn được danh mục giải pháp: cột "Lý do tồn" của kho 154 để trống. */
+END CATCH
+
+/* 1. Tồn kho 101 + 122 + 154, chỉ NPL M1–M6. */
+SELECT st.st_no, st.cust_style, st.made_lot, st.goods_type_desc, st.goods_no, st.goods_name,
+       st.end_qty, st.end_usd, st.unit_no, st.made_lot_date,
+       CASE
+           WHEN st.stock_in_date IS NULL THEN st.made_lot_date
+           WHEN st.made_lot_date IS NULL THEN st.stock_in_date
+           WHEN st.stock_in_date > st.made_lot_date THEN st.stock_in_date
+           ELSE st.made_lot_date
+       END AS stock_date,
+       CAST(N'' AS nvarchar(400)) AS reason_dl
+INTO #stock
+FROM bi_stock st WITH (NOLOCK)
+WHERE st.st_no IN ('101','122','154') AND st.end_qty > 0 AND st.goods_no LIKE 'M[1-6]%';
+
+/* Lý do tồn của kho 154 = giải pháp xử lý trên phiếu thông báo mua hàng (bảng #sol ở trên). */
+UPDATE s SET s.reason_dl = LTRIM(RTRIM(ISNULL(sol.solution, N'')))
+FROM #stock s
+JOIN #sol sol ON sol.goods_no = s.goods_no AND sol.made_lot = s.made_lot
+WHERE s.st_no = '154';
+
+/* Kho 101/122: lý do do bộ phận kho ghi ở bi_stock_reason; chưa được cấp quyền đọc thì để trống. */
+IF HAS_PERMS_BY_NAME(DB_NAME() + '.dbo.bi_stock_reason', 'OBJECT', 'SELECT') = 1
+BEGIN
+  EXEC sys.sp_executesql N'
+    UPDATE s SET s.reason_dl = LTRIM(RTRIM(ISNULL(r.reason_dl, N'''')))
+    FROM #stock s
+    JOIN dbo.bi_stock_reason r WITH (NOLOCK)
+      ON r.goods_no = s.goods_no AND r.made_lot = s.made_lot
+    WHERE s.st_no IN (''101'',''122'')';
+END
+
+/* 2. Mã hàng cần tra ngày phiếu nhận (kho 154 dùng ngày tồn trong sổ nên không cần tra),
+      chia nhóm 300 mã một lần vì OPENQUERY không nhận chuỗi quá dài. */
+SELECT goods_no, (ROW_NUMBER() OVER (ORDER BY goods_no) - 1) / 300 AS grp
+INTO #goods
+FROM (SELECT DISTINCT goods_no FROM #stock WHERE st_no <> '154') d;
+
+DECLARE @g int = 0, @gmax int;
+SELECT @gmax = ISNULL(MAX(grp), -1) FROM #goods;
+CREATE TABLE #pin (goods_no nvarchar(50) NOT NULL, made_lot nvarchar(100) NULL, pin_date datetime NOT NULL);
+
+DECLARE @list nvarchar(max), @sql nvarchar(max);
+WHILE @g <= @gmax
+BEGIN
+  SELECT @list = STRING_AGG(CAST('''''' + goods_no + '''''' AS nvarchar(max)), ',')
+  FROM #goods WHERE grp = @g;
+  SET @sql = N'
+  INSERT INTO #pin (goods_no, made_lot, pin_date)
+  SELECT goods_no, made_lot, pin_date
+  FROM OPENQUERY([rds], ''
+      SELECT b.goods_no, b.made_lot, MIN(a.sheet_date) AS pin_date
+      FROM erp_t8_gi.dbo.pur_in2 b WITH (NOLOCK)
+      JOIN erp_t8_gi.dbo.pur_in1 a WITH (NOLOCK) ON a.sheet_no = b.sheet_no
+      WHERE a.sheet_sta = ''''1'''' AND b.sheet_sta = ''''1''''
+        AND (b.sheet_qty <> 0 OR b.sheet_qty1 <> 0)
+        AND b.goods_no IN (' + @list + N')
+      GROUP BY b.goods_no, b.made_lot'')';
+  EXEC sys.sp_executesql @sql;
+  SET @g += 1;
+END
+CREATE CLUSTERED INDEX ix_pin ON #pin (goods_no, made_lot);
+
+SELECT s.cust_style          AS style,
+       s.made_lot            AS mat_lot,
+       s.goods_type_desc     AS mat_type,
+       s.goods_no            AS mat_no,
+       s.goods_name          AS mat_name,
+       s.st_no               AS st_no,
+       s.unit_no             AS unit_no,
+       /* Ngày nhập kho: kho 154 lấy ngày tồn trong sổ, 101/122 lấy ngày phiếu nhận mua.
+          Lô chưa xác định được ngày thì vẫn giữ dòng, cờ no_pin = 1 để giao diện ghi dấu *. */
+       x.wh_date             AS po_wh_date,
+       CASE WHEN x.wh_date IS NULL THEN 1 ELSE 0 END AS no_pin,
+       DATEDIFF(DAY, x.wh_date, GETDATE()) AS stock_days,
+       /* Tuổi lô tính từ ngày tạo lô (made_lot_date) — khác ngày nhập kho chính thức. */
+       s.made_lot_date       AS lot_date,
+       DATEDIFF(DAY, s.made_lot_date, GETDATE()) AS lot_age_days,
+       CASE WHEN x.wh_date < DATEADD(DAY, -30, GETDATE()) THEN 1 ELSE 0 END AS is_aged,
+       s.reason_dl           AS reason_dl,
+       s.end_qty             AS stock_qty,
+       s.end_usd             AS stock_usd,
+       LEFT(s.goods_no, 2)   AS mat_group,
+       YEAR(x.wh_date)       AS wh_year
+FROM #stock s
+LEFT JOIN #pin p ON p.goods_no = s.goods_no AND p.made_lot = s.made_lot
+CROSS APPLY (SELECT CASE WHEN s.st_no = '154' THEN s.stock_date ELSE p.pin_date END AS wh_date) x
+/* Giữ cả lô chưa rõ ngày nhập kho, và lô nhập từ ngày 1/1 của (năm nay − 5) trở đi. */
+WHERE x.wh_date IS NULL OR x.wh_date >= DATEFROMPARTS(YEAR(GETDATE()) - 5, 1, 1);
+
+DROP TABLE IF EXISTS #stock; DROP TABLE IF EXISTS #goods; DROP TABLE IF EXISTS #pin; DROP TABLE IF EXISTS #sol;
+`.trim();
 
 /**
  * Sáu con số thẻ KPI — đúng câu SQL tổng hợp của khách, chạy một lần trên máy chủ BI.
@@ -235,7 +385,7 @@ export const STOCK_DETAIL_SQL = stockLotsSql();
  * 1. occupied_slots     : số ô kệ đang có hàng (wh_placements, qty > 0); tổng số ô kệ
  *                         đếm theo sơ đồ kho F3 + F10 ở phía ứng dụng
  * 2. stock_usd          : tổng giá trị tồn 101 + 122 (mọi nhóm hàng, mốc ngày nhập chính thức, 4 năm)
- * 3. early_usd          : giá trị lô về sớm ≥ 7 ngày trong 6 tháng gần nhất (quy USD,
+ * 3. early_usd          : giá trị lô về sớm ≥ 3 ngày trong 6 tháng gần nhất (quy USD,
  *                         đúng bản SQL khách gửi: mọi nhóm hàng, chỉ lấy phiếu đã xác nhận)
  * 4. stock_usd_over_1m  : phần tồn đã nằm kho > 30 ngày (cùng cách tính với stock_usd)
  * 5. fail_lot_count     : số lô IQC FAIL (kho 154 hiện tại + snapshot tháng trước)
@@ -311,7 +461,7 @@ SELECT @early_usd = early_usd FROM OPENQUERY([rds], '
     AND n1.sheet_sta = ''1'' AND n.sheet_sta = ''1''
     AND n1.sheet_date >= DATEADD(MONTH, DATEDIFF(MONTH, 0, GETDATE()) - 5, 0)
     AND n1.sheet_date <  DATEADD(MONTH, DATEDIFF(MONTH, 0, GETDATE()) + 1, 0)
-    AND DATEDIFF(DAY, o.del_date, n1.sheet_date) <= -7');
+    AND DATEDIFF(DAY, o.del_date, n1.sheet_date) <= -3');
 
 DECLARE @fail_lot_count int;
 /* Đếm lô lỗi đúng theo câu SQL mới của khách: mỗi lô còn hàng trong kho 154 là 1 lô.
@@ -346,7 +496,7 @@ DROP TABLE IF EXISTS #tf;
 `.trim();
 
 /**
- * Danh sách lô về sớm ≥ 7 ngày trong 6 tháng gần nhất — cùng điều kiện và cùng công thức
+ * Danh sách lô về sớm ≥ 3 ngày trong 6 tháng gần nhất — cùng điều kiện và cùng công thức
  * tiền với KPI_SUMMARY_SQL, nên cộng cột amount của bảng này ra đúng số trên thẻ "giao sớm".
  *
  * Không join bas_goods để lấy tên hàng: gần 9.400 dòng × tên hàng dài làm câu truy vấn
@@ -376,7 +526,7 @@ where p.close_sw = 0 and p1.close_sw = 0
   and n1.sheet_sta = '1' and n.sheet_sta = '1'
   and n1.sheet_date >= dateadd(month, datediff(month, 0, getdate()) - 5, 0)
   and n1.sheet_date <  dateadd(month, datediff(month, 0, getdate()) + 1, 0)
-  and datediff(day, o.del_date, n1.sheet_date) <= -7
+  and datediff(day, o.del_date, n1.sheet_date) <= -3
 `.trim();
 
 /** Danh sách lô dự kiến về trong 7 ngày tới, chưa có phiếu nhận — cùng điều kiện với KPI_SUMMARY_SQL. */

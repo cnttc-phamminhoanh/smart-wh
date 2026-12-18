@@ -1,9 +1,9 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle, ArrowDownToLine, CheckCircle2, Clock, ExternalLink, FileSpreadsheet, GripVertical,
-  HelpCircle, Package, PackagePlus, RefreshCw, Search, Trash2, Truck, Undo2, Wallet, Warehouse,
-  Wrench, X,
+  AlertTriangle, ArrowDownToLine, CalendarDays, CheckCircle2, Clock, ExternalLink, FileSpreadsheet,
+  GripVertical, HelpCircle, Package, PackagePlus, RefreshCw, Search, Trash2, Truck, Undo2, Wallet,
+  Warehouse, Wrench, X,
 } from 'lucide-react';
 
 import { api } from '../api.js';
@@ -121,11 +121,15 @@ const useHoverTip = ({ showDelay = 0, hideDelay = 110 } = {}) => {
     clearTimeout(hideTimer.current);
     hideTimer.current = setTimeout(() => setTip(null), hideDelay);
   }, [hideDelay]);
+  /* Huỷ nhịp ẩn đang chờ — dùng khi chuột rời cột nhưng đã sang khung nổi của cột đó. */
+  const hold = useCallback(() => {
+    clearTimeout(hideTimer.current);
+  }, []);
   useEffect(() => () => {
     clearTimeout(showTimer.current);
     clearTimeout(hideTimer.current);
   }, []);
-  return [tip, show, hide];
+  return [tip, show, hide, hold];
 };
 
 /** Ba chữ cái đầu của tháng theo tiếng Anh, dùng cho khung tháng của vòng tròn tồn kho. */
@@ -138,7 +142,7 @@ const toMonthName = (raw, t, lang) => {
 };
 
 /* Diễn giải mã kho trong ERP: tên kho lấy theo ngôn ngữ đang dùng (db.wh.*). */
-const WH_CODES = ['101', '122'];
+const WH_CODES = ['101', '122', '154'];
 
 const DETAIL_COLUMNS = {
   /* Bảng nằm nửa chiều rộng (~750px) với 10 cột. Khai báo theo % để khi cửa sổ hẹp
@@ -292,9 +296,10 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
       );
     }
     if (col.money) {
-      return value === null || value === undefined
+      /* Tiền hiện đủ 2 số lẻ (trước đây làm tròn nên dòng nào lẻ dưới 0,5 USD bị hiện 0$). */
+      return value === null || value === undefined || value === ''
         ? '–'
-        : <span className="db-cell-money">${formatNumber(Math.round(value))}</span>;
+        : <span className="db-cell-money">{formatUsd(value)}</span>;
     }
     /* Cột "Ngày tạo lô": ngày tạo lô, tuổi lô và lý do tồn nằm chung một cột. */
     if (col.lotDate) {
@@ -457,16 +462,19 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         {isStock ? (
           <>
             <span>{t('db.detail.totalQty')}: <b>{formatNumber(Math.round(totals.qty ?? 0))}</b></span>
-            <span>{t('db.detail.totalAmount')}: <b>${formatNumber(Math.round(totals.usd ?? 0))}</b></span>
+            <span>{t('db.detail.totalAmount')}: <b>{formatUsd(totals.usd ?? 0)}</b></span>
             <span>{t('db.detail.daysAvg')}: <b>{formatNumber(totals.daysAvg ?? 0)}</b></span>
             <span>{t('db.detail.daysMax')}: <b>{formatNumber(totals.daysMax ?? 0)}</b></span>
           </>
         ) : (
           <>
-            <span>{t('db.detail.earlyCount')}: <b>{formatNumber(totals.early)}</b></span>
-            <span>{t('db.detail.lateCount')}: <b>{formatNumber(totals.late)}</b></span>
-            <span>{t('db.detail.gapAvg')}: <b>{formatNumber(totals.gapAvg ?? 0)}</b></span>
-            <span>{t('db.detail.totalAmount')}: <b>${formatNumber(Math.round(totals.amount ?? 0))}</b></span>
+            {/* Đếm theo DÒNG hàng của bảng. Một PO thường có nhiều dòng vật tư, nên số dòng
+                luôn lớn hơn số PO trên biểu đồ — ghi thêm "Số PO" để không bị tưởng là lệch số. */}
+            <span title={t('db.detail.countByRow')}>{t('db.detail.poCount')}: <b>{formatNumber(totals.pos ?? 0)}</b></span>
+            <span title={t('db.detail.countByRow')}>{t('db.detail.earlyCount')}: <b>{formatNumber(totals.early)}</b></span>
+            <span title={t('db.detail.countByRow')}>{t('db.detail.lateCount')}: <b>{formatNumber(totals.late)}</b></span>
+            <span title={t('db.detail.gapAvgTip')}>{t('db.detail.gapAvg')}: <b>{formatNumber(totals.gapAvg ?? 0)}</b></span>
+            <span>{t('db.detail.totalAmount')}: <b>{formatUsd(totals.amount ?? 0)}</b></span>
           </>
         )}
       </footer>
@@ -740,6 +748,115 @@ const FAIL_COLUMNS = [
   { key: 'category', label: 'db.fail.col.category', width: '6%' },
 ];
 
+const pad2 = (value) => String(value).padStart(2, '0');
+
+/** Đổi Date → chuỗi yyyy-mm-dd (đúng định dạng dữ liệu của bảng). */
+const ymd = (date) => `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+
+/**
+ * Ô chọn ngày tự vẽ, thay cho lịch mặc định của trình duyệt (lịch đó xấu và lệch theme).
+ * Bấm ô → mở lịch tháng ngay phía trên, chọn ngày là đóng; có nút "Hôm nay" và "Xoá".
+ */
+function DateField({
+  value, onChange, placeholder, min = '', max = '',
+}) {
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [cursor, setCursor] = useState(() => {
+    const base = value ? new Date(`${value}T00:00:00`) : new Date();
+    return { y: base.getFullYear(), m: base.getMonth() };
+  });
+  const wrap = useRef(null);
+
+  useEffect(() => {
+    if (!open) return () => {};
+    const onDoc = (event) => { if (!wrap.current?.contains(event.target)) setOpen(false); };
+    /* Esc đóng lịch trước, không đóng cả hộp thoại (chặn ở pha capture). */
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        event.stopPropagation();
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDoc);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onDoc);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+
+  const today = ymd(new Date());
+  const first = new Date(cursor.y, cursor.m, 1);
+  const lead = (first.getDay() + 6) % 7; /* tuần bắt đầu thứ Hai */
+  const total = new Date(cursor.y, cursor.m + 1, 0).getDate();
+  const cells = [...Array(lead).fill(0), ...Array.from({ length: total }, (_, i) => i + 1)];
+  while (cells.length % 7) cells.push(0);
+
+  const shift = (delta) => {
+    const next = new Date(cursor.y, cursor.m + delta, 1);
+    setCursor({ y: next.getFullYear(), m: next.getMonth() });
+  };
+
+  const openCal = () => {
+    const base = value ? new Date(`${value}T00:00:00`) : new Date();
+    setCursor({ y: base.getFullYear(), m: base.getMonth() });
+    setOpen(true);
+  };
+
+  return (
+    <span className="db-cal" ref={wrap}>
+      <button
+        type="button"
+        className="db-cal-field"
+        data-empty={value ? undefined : 'true'}
+        data-open={open ? 'true' : undefined}
+        onClick={() => (open ? setOpen(false) : openCal())}
+        title={placeholder}
+      >
+        <CalendarDays size={12} />
+        <span>{value ? formatDate(value) : placeholder}</span>
+      </button>
+      {open && (
+        <div className="db-cal-pop" role="dialog" aria-label={placeholder}>
+          <div className="db-cal-head">
+            <button type="button" onClick={() => shift(-1)} aria-label="‹">‹</button>
+            <b>{`${pad2(cursor.m + 1)}/${cursor.y}`}</b>
+            <button type="button" onClick={() => shift(1)} aria-label="›">›</button>
+          </div>
+          <div className="db-cal-dow">
+            {t('db.cal.dow').split(',').map((day) => <i key={day}>{day}</i>)}
+          </div>
+          <div className="db-cal-grid">
+            {cells.map((day, index) => {
+              if (!day) return <span key={`blank-${index}`} />;
+              const dayValue = `${cursor.y}-${pad2(cursor.m + 1)}-${pad2(day)}`;
+              const blocked = (min && dayValue < min) || (max && dayValue > max);
+              return (
+                <button
+                  key={dayValue}
+                  type="button"
+                  className="db-cal-day"
+                  data-on={dayValue === value ? 'true' : undefined}
+                  data-today={dayValue === today ? 'true' : undefined}
+                  disabled={Boolean(blocked)}
+                  onClick={() => { onChange(dayValue); setOpen(false); }}
+                >
+                  {day}
+                </button>
+              );
+            })}
+          </div>
+          <div className="db-cal-foot">
+            <button type="button" onClick={() => { onChange(today); setOpen(false); }}>{t('db.cal.today')}</button>
+            <button type="button" onClick={() => { onChange(''); setOpen(false); }}>{t('db.cal.clear')}</button>
+          </div>
+        </div>
+      )}
+    </span>
+  );
+}
+
 /**
  * Hộp thoại của thẻ "Số lô hàng lỗi chưa xử lý" (kho 154), theo mẫu khách gửi:
  *  - kế hoạch xử lý những lô hàng Fail (đếm lô theo từng giải pháp của bộ phận mua hàng)
@@ -749,6 +866,8 @@ const FAIL_COLUMNS = [
 function FailKpiPanel({ onClose }) {
   const { t, lang } = useI18n();
   const [query, setQuery] = useState('');
+  /* Lọc theo khoảng ngày của lô (ngày tồn). Để trống một đầu nghĩa là không giới hạn đầu đó. */
+  const [range, setRange] = useState({ from: '', to: '' });
   /* Bấm vào một dòng kế hoạch / một nhóm tuổi thì bảng chi tiết chỉ còn đúng nhóm đó.
      Bấm lại (hoặc bấm dòng Tổng, hoặc nút X) thì bỏ lọc. */
   const [pick, setPick] = useState(null);
@@ -810,11 +929,17 @@ function FailKpiPanel({ onClose }) {
         ? list.filter((row) => row.solutionKey === pick.key)
         : list.filter((row) => FAIL_AGE_FILTERS[pick.key]?.(row.age) ?? true);
     }
+    /* Ngày lô là chuỗi yyyy-mm-dd nên so sánh chuỗi là đúng thứ tự thời gian. */
+    if (range.from) list = list.filter((row) => row.date && row.date >= range.from);
+    if (range.to) list = list.filter((row) => row.date && row.date <= range.to);
     const needle = query.trim().toLowerCase();
     if (!needle) return list;
-    return list.filter((row) => [row.item, row.matNo, row.matLot, row.style, row.buyer, row.solution, row.category]
-      .some((value) => String(value ?? '').toLowerCase().includes(needle)));
-  }, [data, pick, query]);
+    /* Tìm được cả theo ngày đang hiện trên bảng (28/11/2026) lẫn dạng 2026-11-28. */
+    return list.filter((row) => [
+      row.item, row.matNo, row.matLot, row.style, row.buyer, row.solution, row.category,
+      row.date, row.date ? formatDate(row.date) : '', row.date ? row.date.split('-').reverse().join('/') : '',
+    ].some((value) => String(value ?? '').toLowerCase().includes(needle)));
+  }, [data, pick, query, range]);
 
   const pickLabel = !pick
     ? ''
@@ -828,6 +953,8 @@ function FailKpiPanel({ onClose }) {
       plan: pick?.kind === 'plan' ? pick.key : '',
       age: pick?.kind === 'age' ? pick.key : '',
       q: query.trim(),
+      from: range.from,
+      to: range.to,
       lang,
     });
     link.download = '';
@@ -1035,6 +1162,31 @@ function FailKpiPanel({ onClose }) {
                 placeholder={t('db.fail.search')}
               />
             </label>
+            <div className="db-fail-range" data-on={range.from || range.to ? 'true' : undefined}>
+              <DateField
+                value={range.from}
+                onChange={(next) => setRange((cur) => ({ ...cur, from: next }))}
+                placeholder={t('db.fail.dateFrom')}
+                max={range.to}
+              />
+              <i>–</i>
+              <DateField
+                value={range.to}
+                onChange={(next) => setRange((cur) => ({ ...cur, to: next }))}
+                placeholder={t('db.fail.dateTo')}
+                min={range.from}
+              />
+              {(range.from || range.to) && (
+                <button
+                  type="button"
+                  className="db-fail-range-x"
+                  onClick={() => setRange({ from: '', to: '' })}
+                  title={t('db.fail.clearDate')}
+                >
+                  <X size={10} />
+                </button>
+              )}
+            </div>
             <button
               type="button"
               className="db-fail-export"
@@ -1115,8 +1267,9 @@ const StockPieList = memo(function StockPieList({
   groups, months, years, pickYears, yearPick, onPickYear, onPickGroup,
 }) {
   const { t } = useI18n();
-  const [focus, showFocus, hideFocus] = useHoverTip({ hideDelay: 110 });
-  const [tip, showTip, hideTip] = useHoverTip({ showDelay: 60, hideDelay: 90 });
+  /* Đệm ẩn dài hơn một chút: khung tháng nằm cạnh vòng tròn, chuột cần kịp đi qua khe hở. */
+  const [focus, showFocus, hideFocus, holdFocus] = useHoverTip({ hideDelay: 220 });
+  const [tip, showTip, hideTip, holdTip] = useHoverTip({ showDelay: 60, hideDelay: 220 });
   /* Nhớ đang hiện nhóm/năm nào: rê chuột trong cùng một lát thì không cần vẽ lại
      (onMouseMove bắn liên tục, vẽ lại mỗi lần sẽ giật). */
   const tipKey = useRef('');
@@ -1304,7 +1457,17 @@ const StockPieList = memo(function StockPieList({
         )}
       </div>
       {tip && createPortal(
-        <div className="db-pie-tip" style={tip.style} role="tooltip">
+        /* Rê được vào khung: vào khung thì huỷ nhịp ẩn, rời khung mới đóng. */
+        <div
+          className="db-pie-tip"
+          style={tip.style}
+          role="tooltip"
+          onMouseEnter={() => {
+            holdFocus();
+            holdTip();
+          }}
+          onMouseLeave={leave}
+        >
           <div className="db-pie-tip-head">
             <b>{tip.group}</b>
             <small>{groupLabel(tip.group, t)}</small>
@@ -1664,18 +1827,26 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                 <span className="db-kpi-icon"><Icon size={13} strokeWidth={2.1} /></span>
               </span>
               {splitSlots ? (
+                /* Mỗi kho một dòng, gọn: "còn trống / tổng số ô".
+                   Kho gần kín (còn ≤5% ô) tô màu cảnh báo để nhìn là thấy ngay. */
                 <span className="db-kpi-split">
                   {splitSlots.map((slot) => {
                     const free = Math.max(0, slot.total - (slot.used || 0));
+                    const tight = slot.total > 0 && free / slot.total <= 0.05;
                     return (
                       <span
                         key={slot.code}
                         className="db-kpi-split-row"
-                        title={`${formatNumber(slot.used || 0)}/${formatNumber(slot.total)} ${t('db.unit.slot')} · ${t('db.kpi.emptyTip')}`}
+                        data-tight={tight ? 'true' : undefined}
+                        title={t('db.kpi.emptyRowTip', {
+                          free: formatNumber(free),
+                          total: formatNumber(slot.total),
+                          used: formatNumber(slot.used || 0),
+                        })}
                       >
                         <span className="db-kpi-split-code">{slot.code}</span>
                         <b>{pending ? '…' : formatNumber(free)}</b>
-                        {!pending && <i>{t('db.unit.slot')}</i>}
+                        {!pending && <em>/{formatNumber(slot.total)}</em>}
                       </span>
                     );
                   })}
@@ -1690,6 +1861,7 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                 {kpi.label
                   ? (noData
                     ? t('db.kpi.noData')
+                    /* Thẻ kệ hàng trống: hai dòng F3/F10 tự giải thích, không cần ghi chú. */
                     : (splitSlots ? '' : noteText(kpi.note)))
                   : ''}
               </span>
@@ -1706,7 +1878,12 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
         {/* PO nhập sớm / nhập trễ / tổng PO nhận theo tháng */}
         <section className="db-card">
           <header className="db-card-head is-row">
-            <h3>{t('db.chart.receipts')}</h3>
+            <h3>
+              {t('db.chart.receipts')}
+              {/* Ghi rõ đơn vị: mỗi cột là SỐ PO khác nhau nhận trong tháng (không phải số dòng,
+                  cũng không phải số lô) — trước đây nhìn "1.651" không hiểu là gì. */}
+              <em className="db-card-unit">({t('db.chart.receiptsUnit')})</em>
+            </h3>
             <div className="db-legend">
               <span><i style={{ background: '#b28ce9' }} />{t('db.legend.total')}</span>
               <span><i style={{ background: '#ffb0c6' }} />{t('db.legend.early')}</span>
@@ -1726,7 +1903,7 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                     style={{ '--fill': Math.max(0.02, item.total / receiptMax) }}
                     role="button"
                     tabIndex={0}
-                    title={t('db.chart.pickMonth')}
+                    title={`${t('db.chart.pickMonth')} · ${toMonthName(item.label, t, lang)}: ${formatNumber(item.total)} ${t('db.chart.receiptsUnit')}`}
                     onMouseEnter={() => showBarTip({ item })}
                     onMouseLeave={hideBarTip}
                     onClick={() => pickMonth(item)}

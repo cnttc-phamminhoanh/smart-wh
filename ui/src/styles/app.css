@@ -6344,9 +6344,23 @@ button.pk-date:hover {
   color:inherit;
   transition:transform .16s ease,box-shadow .16s ease,border-color .16s ease;
 }
+/* Thẻ KPI: rê chuột thì nhấc nhẹ + nền tím rất nhạt, các thẻ còn lại mờ đi —
+   cùng một nhịp với cột của biểu đồ "PO nhận theo tháng". */
+.db-kpi:hover {
+  border-color:#e3d3fb;
+  background:linear-gradient(180deg,#fdfaff,#fff);
+  box-shadow:0 12px 24px -16px #7c5cff73;
+  transform:translateY(-2px);
+}
+.db-kpis:has(.db-kpi:hover) .db-kpi:not(:hover) {
+  opacity:.55;
+}
+@media (prefers-reduced-motion:reduce) {
+  .db-kpi:hover { transform:none; }
+}
 .db-kpi[data-clickable=true]:hover {
   border-color:#d9cbf3;
-  box-shadow:0 10px 22px -14px #7c5cff80;
+  box-shadow:0 14px 26px -16px #7c5cff80;
 }
 .db-kpi-top {
   display:flex;
@@ -6420,19 +6434,15 @@ button.pk-date:hover {
   gap:7px;
   line-height:1.1;
 }
+/* Mã kho: chữ nhỏ, không màu, không nền — để không tranh màu với con số bên cạnh. */
 .db-kpi-split-code {
   display:inline-flex;
   align-items:center;
-  justify-content:center;
-  min-width:29px;
-  height:16px;
-  padding:1px 5px 0;
-  border-radius:5px;
-  background:#e4f7f0;
-  color:var(--mint-ink);
+  min-width:20px;
   font-size:9.5px;
   font-weight:800;
-  letter-spacing:.03em;
+  letter-spacing:.04em;
+  color:var(--muted);
 }
 .db-kpi-split-row b {
   font-size:17px;
@@ -6446,6 +6456,20 @@ button.pk-date:hover {
   font-size:9px;
   font-weight:700;
   color:var(--muted);
+}
+/* "/tổng số ô": chữ nhỏ ngay sau con số, đủ để biết kho gần kín cỡ nào. */
+.db-kpi-split-row em {
+  font-style:normal;
+  font-size:10px;
+  font-weight:800;
+  color:var(--muted);
+  font-variant-numeric:tabular-nums;
+  margin-left:-5px;
+}
+/* Kho gần kín (còn ≤5% ô trống): tô màu cảnh báo, khác hẳn màu mint của kho còn nhiều chỗ. */
+.db-kpi-split-row[data-tight=true] b,
+.db-kpi-split-row[data-tight=true] em {
+  color:var(--coral-ink);
 }
 .db-kpi-note {
   margin-top:auto;
@@ -7056,6 +7080,190 @@ button.pk-date:hover {
 .db-fail-search input {
   width:172px;
 }
+/* Cụm lọc theo khoảng ngày: icon lịch + 2 ô ngày + nút xoá nhanh. */
+.db-fail-range {
+  display:inline-flex;
+  align-items:center;
+  gap:5px;
+  height:27px;
+  padding:0 8px 0 9px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:#faf7ff;
+  color:var(--muted);
+}
+.db-fail-range[data-on=true] {
+  border-color:#cbb4ee;
+  background:#f6efff;
+}
+.db-fail-range i {
+  font-style:normal;
+  color:#b9aacb;
+}
+.db-fail-range-x {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:15px;
+  height:15px;
+  padding:0;
+  border:0;
+  border-radius:50%;
+  background:#e6d8fa;
+  color:#5b3f8f;
+  cursor:pointer;
+}
+/* ── Lịch chọn ngày tự vẽ (thay lịch mặc định của trình duyệt) ── */
+.db-cal {
+  position:relative;
+  display:inline-flex;
+}
+.db-cal-field {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  height:21px;
+  padding:0 6px;
+  border:0;
+  border-radius:7px;
+  background:transparent;
+  color:var(--ink);
+  font-family:inherit;
+  font-size:10.2px;
+  font-variant-numeric:tabular-nums;
+  cursor:pointer;
+}
+.db-cal-field span {
+  white-space:nowrap;
+}
+.db-cal-field[data-empty=true] {
+  color:#b0a3c2;
+}
+.db-cal-field[data-empty=true] svg {
+  color:#c7b8da;
+}
+.db-cal-field:hover,
+.db-cal-field[data-open=true] {
+  background:#efe4ff;
+  color:#4b2f74;
+}
+.db-cal-pop {
+  position:absolute;
+  bottom:calc(100% + 7px);
+  left:-2px;
+  z-index:6;
+  width:196px;
+  padding:8px 8px 7px;
+  border:1px solid #e5d8f7;
+  border-radius:14px;
+  background:#fff;
+  box-shadow:0 14px 30px #4b2f7428, 0 2px 6px #4b2f7414;
+}
+.db-cal-head {
+  display:flex;
+  align-items:center;
+  gap:4px;
+  margin-bottom:6px;
+}
+.db-cal-head b {
+  flex:1;
+  text-align:center;
+  font-size:10.6px;
+  font-weight:800;
+  letter-spacing:.02em;
+  color:#43305e;
+}
+.db-cal-head button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:19px;
+  height:19px;
+  padding:0 0 1px;
+  border:1px solid #ece2f8;
+  border-radius:6px;
+  background:#faf6ff;
+  color:#6b4b98;
+  font-size:12px;
+  line-height:1;
+  cursor:pointer;
+}
+.db-cal-head button:hover {
+  background:#f1e7fd;
+}
+.db-cal-dow {
+  display:grid;
+  grid-template-columns:repeat(7,1fr);
+  gap:1px;
+  margin-bottom:2px;
+}
+.db-cal-dow i {
+  font-style:normal;
+  font-size:8.2px;
+  font-weight:800;
+  text-align:center;
+  color:#b3a4c6;
+  text-transform:uppercase;
+}
+.db-cal-grid {
+  display:grid;
+  grid-template-columns:repeat(7,1fr);
+  gap:1px;
+}
+.db-cal-day {
+  height:23px;
+  border:0;
+  border-radius:6px;
+  background:transparent;
+  color:#40304f;
+  font-family:inherit;
+  font-size:10px;
+  font-variant-numeric:tabular-nums;
+  cursor:pointer;
+}
+.db-cal-day:hover {
+  background:#f3ebfd;
+}
+.db-cal-day[data-today=true] {
+  box-shadow:inset 0 0 0 1px #cdb4ee;
+  font-weight:800;
+  color:#5b3f8f;
+}
+.db-cal-day[data-on=true] {
+  background:#7b5ea7;
+  color:#fff;
+  font-weight:800;
+}
+.db-cal-day[data-on=true]:hover {
+  background:#6a4d95;
+}
+.db-cal-day:disabled {
+  color:#d6cbdf;
+  cursor:default;
+  background:transparent;
+}
+.db-cal-foot {
+  display:flex;
+  gap:6px;
+  margin-top:6px;
+  padding-top:6px;
+  border-top:1px solid #f3ecfb;
+}
+.db-cal-foot button {
+  flex:1;
+  height:21px;
+  border:1px solid #e5d8f7;
+  border-radius:7px;
+  background:#faf6ff;
+  color:#5b3f8f;
+  font-family:inherit;
+  font-size:9.6px;
+  font-weight:700;
+  cursor:pointer;
+}
+.db-cal-foot button:hover {
+  background:#f2e8fe;
+}
 .db-fail-export {
   display:inline-flex;
   align-items:center;
@@ -7131,6 +7339,11 @@ button.pk-date:hover {
 .db-kpi[data-tone=empty] svg,.db-kpi[data-tone=empty] .db-kpi-value,.db-kpi[data-tone=empty] .db-kpi-split-row b {
   color:var(--mint-ink);
 }
+/* Kho gần kín vẫn phải ra màu cảnh báo (luật này đứng sau nên thắng luật màu mint ở trên). */
+.db-kpi[data-tone=empty] .db-kpi-split-row[data-tight=true] b,
+.db-kpi[data-tone=empty] .db-kpi-split-row[data-tight=true] em {
+  color:var(--coral-ink);
+}
 .db-kpi[data-tone=stock] {
   background:linear-gradient(180deg,#f7f3ff,#fff 62%);
   border-color:#e1d5fb;
@@ -7194,6 +7407,15 @@ button.pk-date:hover {
   font-size:9.5px;
   font-weight:600;
   color:var(--muted);
+}
+/* Đơn vị của biểu đồ (ví dụ "lô" của PO nhận theo tháng) — nhỏ, ngay sau tiêu đề. */
+.db-card-unit {
+  margin-left:4px;
+  font-style:normal;
+  font-size:9.5px;
+  font-weight:800;
+  color:var(--muted);
+  letter-spacing:0;
 }
 .db-card-head.is-row {
   display:flex;
@@ -7565,7 +7787,7 @@ button.pk-date:hover {
   border:1px solid #ddc9fb;
   background:#fff;
   box-shadow:0 14px 34px #50328c38;
-  pointer-events:none;
+  pointer-events:auto;
   animation:dbTipIn .07s ease-out;
 }
 @keyframes dbTipIn {

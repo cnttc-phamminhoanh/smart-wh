@@ -161,6 +161,8 @@ export const api = {
     plan: params?.plan || undefined,
     age: params?.age || undefined,
     q: params?.q || undefined,
+    from: params?.from || undefined,
+    to: params?.to || undefined,
     lang: params?.lang || undefined,
   })}`,
   dashboardDetail: (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}, signal) => {

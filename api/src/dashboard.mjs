@@ -140,12 +140,19 @@ const totalsOf = (type, rows) => {
   }
   const gaps = rows.map((row) => Number(row.gap)).filter((n) => Number.isFinite(n));
   const amountSum = rows.reduce((sum, row) => sum + (Number.isFinite(row.amount) ? row.amount : 0), 0);
+  /* Số PO khác nhau: biểu đồ tháng đếm theo PO, bảng chi tiết đếm theo dòng — gửi kèm để
+     người xem đối chiếu được hai con số thay vì tưởng bảng bị lệch. */
+  const pos = new Set(rows.map((row) => String(row.po ?? '')).filter(Boolean));
   return {
     rows: rows.length,
+    pos: pos.size,
     early: rows.filter((row) => row.status === 'early').length,
     late: rows.filter((row) => row.status === 'late').length,
     earlyValue: gaps.filter((n) => n < 0).reduce((a, b) => a + b, 0),
-    gapAvg: gaps.length ? Math.round((gaps.reduce((a, b) => a + b, 0) / gaps.length) * 10) / 10 : 0,
+    /* Trung bình TRỊ TUYỆT ĐỐI: số ngày lệch hẹn trung bình, không phân biệt sớm/trễ.
+       Trước đây lấy trung bình cộng có dấu nên dòng sớm và dòng trễ bù nhau ra gần 0,
+       nhìn như "không lệch ngày nào" dù thực tế lệch vài ngày. */
+    gapAvg: gaps.length ? Math.round((gaps.reduce((a, b) => a + Math.abs(b), 0) / gaps.length) * 10) / 10 : 0,
     gapMax: gaps.length ? Math.max(...gaps.map((n) => Math.abs(n))) : 0,
     amount: Math.round(amountSum * 100) / 100,
   };

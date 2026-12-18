@@ -12,7 +12,7 @@ import { WAREHOUSES, allLocCodes } from './warehouse.mjs';
  * BI vì ở đó có bảng bi_stock và linked server [rds] trỏ về ERP:
  *  - empty    : ô kệ trống (tổng ô kệ theo sơ đồ F3 + F10 − số ô đang có hàng)
  *  - stock    : tổng giá trị tồn kho 101 (USD, mọi nhóm hàng, 4 năm gần nhất)
- *  - early    : giá trị lô về sớm ≥ 7 ngày trong 6 tháng gần nhất
+ *  - early    : giá trị lô về sớm ≥ 3 ngày trong 6 tháng gần nhất
  *  - aged     : phần tồn đã nằm kho hơn 30 ngày
  *  - fail     : số lô IQC FAIL (kho 154 + snapshot tháng trước)
  *  - incoming : số lô dự kiến về trong 7 ngày tới

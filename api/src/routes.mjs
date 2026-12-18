@@ -685,6 +685,8 @@ apiRouter.get('/dashboard/kpi/fail/export', async (req, res, next) => {
       plan: req.query.plan ?? '',
       age: req.query.age ?? '',
       q: req.query.q ?? '',
+      from: req.query.from ?? '',
+      to: req.query.to ?? '',
       lang: req.query.lang ?? 'vi',
     });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
@@ -709,7 +711,7 @@ apiRouter.get('/dashboard/kpi/fail/export', async (req, res, next) => {
       res.status(409).json({ error: { code: error.code, message: error.message } });
       return;
     }
-    if (error?.code === 'BAD_LOCATION' || error?.code === 'EMPTY' || error?.code === 'BAD_DATE') {
+    if (error?.code === 'BAD_LOCATION' || error?.code === 'EMPTY' || error?.code === 'BAD_DATE' || error?.code === 'SLOT_FULL') {
       res.status(400).json({ error: { code: error.code, message: error.message } });
       return;
     }

@@ -87,7 +87,7 @@ export const recentMonths = (today = new Date()) => {
 
 /**
  * "PO nhận theo tháng": đếm số PO khác nhau trong tháng (không đếm số dòng phiếu),
- * tách theo nhập sớm (trước hẹn từ 7 ngày) và trễ (sau hẹn).
+ * tách theo nhập sớm (trước hẹn từ 3 ngày) và trễ (sau hẹn).
  */
 export const monthlyReceiptsFromRows = (rows, today = new Date()) => {
   const buckets = recentMonths(today).map((slot) => ({ slot, all: new Set(), early: new Set(), late: new Set() }));
@@ -120,7 +120,7 @@ export const receiptTotals = (rows) => {
   let early = 0;
   let late = 0;
   let earlyValue = 0;
-  let gapSum = 0;
+  let gapAbsSum = 0;
   let gapCount = 0;
   let gapMax = 0;
   let amount = 0;
@@ -131,16 +131,20 @@ export const receiptTotals = (rows) => {
     const gap = Number(row.gap);
     if (!Number.isFinite(gap)) return;
     if (gap < 0) earlyValue += gap;
-    gapSum += gap;
+    gapAbsSum += Math.abs(gap);
     gapCount += 1;
     if (Math.abs(gap) > gapMax) gapMax = Math.abs(gap);
   });
   return {
     rows: rows.length,
+    /* Số PO khác nhau trong tập dòng — biểu đồ tháng đếm theo PO, bảng theo dòng. */
+    pos: new Set(rows.map((row) => String(row.po ?? '')).filter(Boolean)).size,
     early,
     late,
     earlyValue,
-    gapAvg: gapCount ? Math.round((gapSum / gapCount) * 10) / 10 : 0,
+    /* Trung bình TRỊ TUYỆT ĐỐI số ngày lệch hẹn (sớm/trễ đều tính là lệch) — trung bình cộng
+       có dấu sẽ bị hai phía bù trừ và ra gần 0. */
+    gapAvg: gapCount ? Math.round((gapAbsSum / gapCount) * 10) / 10 : 0,
     gapMax,
     amount: Math.round(amount * 100) / 100,
   };

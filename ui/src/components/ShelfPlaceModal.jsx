@@ -323,9 +323,10 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
   const pctOf = (loc) => Number(fillMap[loc] ?? 0) || 0;
   /**
    * Ô đã có hàng vẫn xếp thêm được, miễn là còn chỗ (mức đầy < 100%).
-   * Chỉ ô kín 100% mới bị khoá.
+   * Chỉ ô kín 100% mới bị khoá — kể cả ô chưa có dòng PO nào
+   * (trước đây phải có hàng mới khoá, nên ô đặt 100% lúc còn trống vẫn xếp được).
    */
-  const isFull = (loc) => (slots[loc]?.length ?? 0) > 0 && pctOf(loc) >= 100;
+  const isFull = (loc) => pctOf(loc) >= 100;
   /* Bản SQL chưa chạy script 14 thì chưa lưu được ngày lên kệ — khoá ô chọn ngày lại. */
   const dateReady = data?.dateReady !== false;
   const map = data?.layout?.map ?? null;
@@ -360,9 +361,12 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
     return bag;
   }, [cells]);
 
+  /* Ô trống = chưa có hàng VÀ chưa bị đánh dấu kín 100%. */
   const freeCount = useMemo(
-    () => cells.reduce((total, cell) => ((slots[cell.loc]?.length ?? 0) ? total : total + 1), 0),
-    [cells, slots],
+    () => cells.reduce((total, cell) => (
+      (slots[cell.loc]?.length ?? 0) || Number(fillMap[cell.loc] ?? 0) >= 100 ? total : total + 1
+    ), 0),
+    [cells, slots, fillMap],
   );
 
   /** Để tra vị trí ô trên sơ đồ (hàng r, cột c) khi cần sắp thứ tự ô. */
@@ -432,6 +436,8 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
       const own = byRack.get(rack.code) ?? [];
       for (const cell of own) {
         if ((slots[cell.loc] ?? []).length) continue;
+        /* Ô đã đánh dấu kín 100% thì không gợi ý nữa, dù trên ô chưa có dòng PO nào. */
+        if (pctOf(cell.loc) >= 100) continue;
         if (exclude && exclude.has(cell.loc)) continue;
         out.push(cell.loc);
         if (out.length >= n) return sortPicked(out);
@@ -863,7 +869,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
                           ? `${cell.loc} · ${t('wh.slotWord')} #${index + 1}${holders.length ? ` · ${holders.length} PO: ${items.filter((_, i) => holders.includes(i + 1)).map((row) => row.po_no).join(', ')}` : ''}${pct > 0 ? ` · ${pct}%` : ''}`
                           : (bag.length
                             ? `${cell.loc} · ${bag.map((entry) => entry.po_no).join(', ')}${pct > 0 ? ` · ${full ? t('wh.slotPctFull') : t('wh.slotPct', { pct })}` : ''}`
-                            : `${cell.loc} · ${t('wh.free')}`)}
+                            : `${cell.loc} · ${pct > 0 ? (full ? t('wh.slotPctFull') : t('wh.slotPct', { pct })) : t('wh.free')}`)}
                         onClick={() => toggleSlot(cell.loc)}
                       >
                         {index >= 0 ? (
@@ -880,7 +886,9 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
                           </>
                         ) : cell.slot}
                         {index < 0 && bag.length > 0 && <i>{bag.length}</i>}
-                        {bag.length > 0 && pct > 0 && <span className="wp-cap">{pct}%</span>}
+                        {/* Ô đã đặt mức đầy thì ghi % ngay trên ô, kể cả ô chưa có dòng hàng nào
+                            (ô bị khoá vì đầy 100% mà trống hàng vẫn phải nhìn ra được). */}
+                        {pct > 0 && <span className="wp-cap">{pct}%</span>}
                       </button>
                     );
                   })}

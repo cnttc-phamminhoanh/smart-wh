@@ -474,6 +474,13 @@ export const setSlotFill = async (rawWh, rawLoc, rawPct, username = '') => {
   return { loc: code, pct: pct > 0 ? pct : 0 };
 };
 
+/** Ô đã kín 100% thì không nhận thêm hàng mới (lỗi dùng chung cho cả chế độ SQL và file). */
+const slotFullError = () => {
+  const error = new Error('Ô kệ này đã đầy 100%: hãy giảm mức đầy của ô trước khi xếp thêm hàng');
+  error.code = 'SLOT_FULL';
+  return error;
+};
+
 /** Xếp một nhóm PO vào một ô kệ. Trả về ô kệ sau khi xếp. */
 export const placeEntries = async (rawWh, rawLoc, rawEntries, username = '', placedOn = '') => {
   const wh = normalizeWarehouse(rawWh);
@@ -497,6 +504,14 @@ export const placeEntries = async (rawWh, rawLoc, rawEntries, username = '', pla
     );
     const known = new Set(before.map((row) => row.entry_key));
     const added = incoming.filter((entry) => !known.has(entry.key)).length;
+
+    /* Ô đã đánh dấu đầy 100% thì không xếp thêm PO mới;
+       PO đang nằm sẵn trong ô đó vẫn ghi đè / cập nhật được. */
+    const fillRows = await query(
+      'SELECT pct FROM swh.wh_slot_fill WHERE warehouse = @w AND loc = @loc',
+      { w: wh, loc: code },
+    );
+    if (Number(fillRows?.[0]?.pct ?? 0) >= 100 && added > 0) throw slotFullError();
 
     const keysJson = JSON.stringify(incoming.map((entry) => entry.key));
     const rowsJson = JSON.stringify(incoming);
@@ -577,6 +592,7 @@ export const placeEntries = async (rawWh, rawLoc, rawEntries, username = '', pla
   const current = Array.isArray(slots[code]) ? slots[code] : [];
   const known = new Set(current.map((entry) => entry.key));
   const added = incoming.filter((entry) => !known.has(entry.key));
+  if (Number(store.fill?.[code] ?? 0) >= 100 && added.length) throw slotFullError();
   const next = [...added, ...current].slice(0, MAX_ENTRIES_PER_SLOT);
   slots[code] = next;
   writeStore(wh, slots, store.fill);

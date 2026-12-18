@@ -44,7 +44,8 @@ const normalize = (row) => ({
      thì lấy ngày nhập kho trong sổ tồn, kèm cờ noPin để giao diện nói rõ. */
   poWhDate: toDay(row.po_wh_date),
   noPin: Number(row.no_pin) === 1,
-  /* Kho đang giữ hàng: 101 (kho chính) hay 122 (đã nhận, chưa chuyển sang 101). */
+  /* Kho đang giữ hàng: 101 (kho chính), 122 (đã nhận, chưa chuyển sang 101) hoặc
+     154 (hàng IQC FAIL đang giữ chờ xử lý). */
   wh: String(row.st_no ?? ''),
   /* Lô không có phiếu nhận thì không có số ngày tồn — để trống thay vì hiện 0. */
   days: row.stock_days === null || row.stock_days === undefined
@@ -56,7 +57,8 @@ const normalize = (row) => ({
     : Math.trunc(toNumber(row.lot_age_days)),
   /* Ngày tạo lô (Lot Date) — hiện trong chú thích của cột tuổi lô. */
   lotDate: toDay(row.lot_date),
-  /* "Lý do tồn" do bộ phận kho ghi trên bi_stock_reason; chưa được cấp quyền đọc thì rỗng. */
+  /* "Lý do tồn": kho 101/122 do bộ phận kho ghi ở bi_stock_reason, kho 154 là giải pháp
+     xử lý lô lỗi trên phiếu thông báo mua hàng; chưa đọc được thì để trống. */
   reason: String(row.reason_dl ?? '').replace(/\s+/g, ' ').trim(),
   unit: String(row.unit_no ?? ''),
   /* Cờ "nằm kho hơn 30 ngày" do SQL tính sẵn (chỉ có ở bảng KPI detail). */
@@ -205,8 +207,11 @@ const waitFor = (promise, timeoutMs) => {
 /** Dòng chi tiết tồn kho đang có; tự nạp nếu chưa có. */
 export const getStockRows = async ({ timeoutMs } = {}) => (await waitFor(ensureCache(), timeoutMs)).rows;
 
-/** Số cho dashboard: danh sách dòng, biểu đồ theo năm, tổng quan theo tháng, dòng chân bảng. */
-export const getStockSummary = async ({ timeoutMs = 6000 } = {}) => {
+/** Số cho dashboard: danh sách dòng, biểu đồ theo năm, tổng quan theo tháng, dòng chân bảng.
+ *  Câu SQL tồn kho chạy ~10 giây (hỏi ngày phiếu nhận của hơn 5.000 mã qua linked server),
+ *  nên chờ tối đa 30 giây: trước đây chờ 6 giây rồi lặng lẽ rơi về số mẫu trong file Excel
+ *  — bảng chi tiết vì thế hiện dữ liệu cũ và cột tiền toàn 0. */
+export const getStockSummary = async ({ timeoutMs = 30000 } = {}) => {
   const { rows, chart, totals, months } = await waitFor(ensureCache(), timeoutMs);
   return { rows, chart, totals, months };
 };
@@ -217,11 +222,9 @@ export const getStockByYear = async ({ timeoutMs } = {}) => (await waitFor(ensur
 /** Nạp trước sau khi máy chủ chạy để lần mở dashboard đầu tiên không phải chờ. */
 export const warmStock = () => refreshStock().catch(() => {});
 
-/**
- * Toàn bộ lô tồn kho 101 (mọi nhóm hàng, 4 năm gần nhất) — dùng cho bảng chi tiết của
- * 2 thẻ "tổng giá trị tồn kho" và "tồn hơn 1 tháng" để tổng bảng khớp số trên thẻ.
- * Bảng chi tiết tồn kho của dashboard vẫn dùng bản lọc M1–M6 ở trên.
- */
+/** Toàn bộ lô tồn kho 101 và 122 (mọi nhóm hàng, 4 năm gần nhất) — dùng cho bảng chi tiết của
+ *  2 thẻ "tổng giá trị tồn kho" và "tồn hơn 1 tháng" để tổng bảng khớp số trên thẻ.
+ *  Bảng chi tiết tồn kho của dashboard vẫn dùng bản lọc M1–M6 ở trên. */
 let allCache = { at: 0, rows: null, running: null, failAt: 0, error: null };
 
 export const getAllStockRows = async ({ timeoutMs = 8000 } = {}) => {

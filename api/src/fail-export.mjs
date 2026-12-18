@@ -59,14 +59,19 @@ const AGE_RANGES = {
   under15d: (age) => age !== null && age <= 15,
 };
 
-/** Lọc đúng như màn hình: theo nhóm giải pháp, nhóm tuổi và từ khoá. */
-const pickRows = (rows, { plan = '', age = '', q = '' } = {}) => {
+/** Lọc đúng như màn hình: theo nhóm giải pháp, nhóm tuổi, khoảng ngày và từ khoá. */
+const pickRows = (rows, {
+  plan = '', age = '', q = '', from = '', to = '',
+} = {}) => {
   const needle = String(q ?? '').trim().toLowerCase();
   return rows.filter((row) => {
     if (plan && row.solutionKey !== plan) return false;
     if (age && !(AGE_RANGES[age] ? AGE_RANGES[age](row.age) : true)) return false;
+    /* Ngày dạng yyyy-mm-dd nên so sánh chuỗi là đúng thứ tự. */
+    if (from && !(row.date && row.date >= from)) return false;
+    if (to && !(row.date && row.date <= to)) return false;
     if (!needle) return true;
-    return [row.item, row.matNo, row.matLot, row.style, row.buyer, row.solution, row.category]
+    return [row.item, row.matNo, row.matLot, row.style, row.buyer, row.solution, row.category, row.date]
       .some((value) => String(value ?? '').toLowerCase().includes(needle));
   });
 };
@@ -85,10 +90,14 @@ const toDate = (value) => {
 };
 
 /** Tạo file .xlsx cho bảng chi tiết lô lỗi theo bộ lọc hiện tại. */
-export const buildFailWorkbook = async ({ plan = '', age = '', q = '', lang = 'vi' } = {}) => {
+export const buildFailWorkbook = async ({
+  plan = '', age = '', q = '', from = '', to = '', lang = 'vi',
+} = {}) => {
   const language = ['vi', 'en', 'zh'].includes(String(lang)) ? String(lang) : 'vi';
   const panel = await getFailPanel();
-  const rows = pickRows(panel.rows ?? [], { plan, age, q });
+  const rows = pickRows(panel.rows ?? [], {
+    plan, age, q, from, to,
+  });
   const labels = SOLUTION_LABELS[language] ?? SOLUTION_LABELS.vi;
 
   const workbook = new ExcelJS.Workbook();
