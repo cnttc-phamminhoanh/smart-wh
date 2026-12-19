@@ -21,6 +21,16 @@ const releaseAt = (rem) => {
   return (cut >= 0 ? text.slice(cut + 1) : text).trim();
 };
 
+/** Đang bôi đen chữ trong bảng thì không mở chi tiết — người dùng chỉ muốn copy.
+
+ * Giống hệt bảng "Danh sách PO": bấm 1 lần vào dòng là mở chi tiết, nhưng nếu vừa kéo
+ * chuột để chọn chữ thì thôi; bấm đúp để chọn 1 từ cũng không mở.
+ */
+const hasTextSelection = () => {
+  const selection = window.getSelection();
+  return Boolean(selection && !selection.isCollapsed && selection.toString().trim());
+};
+
 export default function IssuePage({ active = true }) {
   const { t } = useI18n();
 
@@ -50,6 +60,8 @@ export default function IssuePage({ active = true }) {
   const [busy, setBusy] = useState(false);
   /* Ô tìm kiếm: gõ là tìm luôn (chờ 300ms cho người dùng gõ xong), không cần bấm Enter */
   const searchRef = useRef(null);
+  /* Mở chi tiết trễ 200ms: bấm 2 lần để bôi đen 1 từ thì không mở, chỉ chọn chữ. */
+  const openTimer = useRef(null);
   /* Nút "Tải lại" gắn lên thanh tiêu đề, cạnh nút đổi ngôn ngữ — giống tab Dashboard. */
   const [actionSlot, setActionSlot] = useState(null);
 
@@ -140,9 +152,21 @@ export default function IssuePage({ active = true }) {
     }
   };
 
+  /* Bấm một lần vào dòng là mở chi tiết, giống bảng "Danh sách PO". Chờ 200ms trước khi mở để:
+     - bấm đúp chọn 1 từ (ví dụ mã NPL) thì lần bấm thứ 2 huỷ hẹn, chỉ bôi đen chữ;
+     - kéo chuột bôi đen nhiều ô để copy thì thấy vùng chọn nên không mở. */
+  const scheduleOpen = (row) => {
+    clearTimeout(openTimer.current);
+    openTimer.current = setTimeout(() => {
+      if (hasTextSelection()) return;
+      openDetail(row.sheet_no, row.line_count);
+    }, 200);
+  };
+
+  useEffect(() => () => clearTimeout(openTimer.current), []);
+
   const closeDetail = () => {
-    setOpenNo('');
-    setDetail(null);
+    setOpenNo('');    setDetail(null);
   };
 
   const approve = async () => {
@@ -324,6 +348,7 @@ export default function IssuePage({ active = true }) {
             <thead>
               <tr>
                 <th>{t('issue.col.sheet')}</th>
+                <th>{t('issue.col.sheetDate')}</th>
                 <th>{t('issue.col.mat')}</th>
                 <th>{t('issue.col.lots')}</th>
                 <th className="num">{t('issue.col.qty')}</th>
@@ -334,7 +359,7 @@ export default function IssuePage({ active = true }) {
             <tbody>
               {loading && !data && (
                 <tr>
-                  <td colSpan={6} className="table-empty">
+                  <td colSpan={7} className="table-empty">
                     <Loader2 size={16} className="spin" />
                     {' '}
                     {t('issue.loading')}
@@ -343,7 +368,7 @@ export default function IssuePage({ active = true }) {
               )}
               {!loading && rows.length === 0 && (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={7}>
                     <div className="issue-empty">
                       <Inbox size={26} />
                       <span>{t('issue.empty')}</span>
@@ -351,17 +376,46 @@ export default function IssuePage({ active = true }) {
                   </td>
                 </tr>
               )}
-              {rows.map((row) => (
-                <tr key={row.sheet_no} data-state={row.status} onClick={() => openDetail(row.sheet_no, row.line_count)}>
+              {rows.map((row) => {
+                /* Trong tab "Chờ duyệt" thì mọi phiếu chưa duyệt đều ghi là "Chờ duyệt",
+                   kể cả phiếu vừa mở ra xem (đã xem) — tránh cảnh tab chờ duyệt mà một
+                   dòng lại hiện "Đã xem". Trạng thái "Đã xem" chỉ hiện ở tab riêng. */
+                const shownState = status === 'new' && row.status === 'seen' ? 'new' : row.status;
+                return (
+                <tr
+                  key={row.sheet_no}
+                  data-state={row.status}
+                  onClick={(event) => {
+                    /* Mũi tên là nút riêng, bấm vào nó thì tự mở ngay (không chờ). */
+                    if (event.target.closest('.issue-go')) return;
+                    /* Bấm lần 2 của cú đúp = đang chọn 1 từ để copy → huỷ hẹn mở. */
+                    if (event.detail > 1) {
+                      clearTimeout(openTimer.current);
+                      return;
+                    }
+                    if (hasTextSelection()) return;
+                    scheduleOpen(row);
+                  }}
+                >
                   <td>
                     <span className="issue-no">
                       {row.sheet_no}
-                      <ChevronRight size={13} className="issue-go" />
+                      <button
+                        type="button"
+                        className="issue-go"
+                        onClick={() => openDetail(row.sheet_no, row.line_count)}
+                        aria-label={t('issue.openDetail')}
+                        title={t('issue.openDetail')}
+                      >
+                        <ChevronRight size={13} />
+                      </button>
                     </span>
                     <small className="issue-sub">
-                      {row.sheet_date ? formatDate(String(row.sheet_date).slice(0, 10)) : '—'}
-                      {row.created_by_name ? ` · ${row.created_by_name}` : ''}
+                      {row.created_by_name || '—'}
                     </small>
+                  </td>
+                  <td className="issue-date">
+                    {row.sheet_date ? formatDate(String(row.sheet_date).slice(0, 10)) : '—'}
                   </td>
                   <td>
                     {row.mat_first ? (
@@ -397,12 +451,13 @@ export default function IssuePage({ active = true }) {
                     ) : <span className="db-muted">—</span>}
                   </td>
                   <td>
-                    <span className="issue-state" data-state={row.status}>
-                      {statusLabel[row.status] ?? row.status}
+                    <span className="issue-state" data-state={shownState}>
+                      {statusLabel[shownState] ?? shownState}
                     </span>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

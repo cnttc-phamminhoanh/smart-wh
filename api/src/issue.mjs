@@ -5,15 +5,17 @@ import { query } from './db.mjs';
  * + dbo.scm_out2 (dòng hàng).
  *
  * Dấu hiệu "PMC đã ra lệnh phát" nằm ở cột rem của đầu phiếu: bắt đầu bằng 已下达
- * (kèm thời điểm), còn 未下达 là chưa ra lệnh. Mỗi dòng chi tiết có project_no = 已下达
- * khi dòng đó đã được ra lệnh — phiếu chỉ được coi là sẵn sàng khi mọi dòng đều 已下达
- * (giống điều kiện trong trigger bên ERP).
+ * (kèm thời điểm), còn 未下达 là chưa ra lệnh.
+ *
+ * Điều kiện lấy phiếu (đúng câu SQL khách đưa, giống bảng Danh sách PO nên danh sách dài hơn
+ * trước — không còn đòi mọi dòng chi tiết đã 已下达):
+ *   s1.sheet_no LIKE 'WLAGI%' AND s1.rem LIKE '已下达%'
+ *   AND s1.def03 = 已打印 AND s1.sheet_sta = 0
  *
  * Ứng dụng KHÔNG ghi vào bảng ERP. Trạng thái thông báo/duyệt lưu ở swh.issue_notice.
  */
 const PREFIX = 'WLAGI';
 const RELEASED = '已下达';
-const LINE_READY = '已下达';
 /*
  * Danh sách chỉ lấy phiếu ĐÃ IN mà CHƯA DUYỆT:
  * - `def03` = 已打印 (đã in) — phiếu còn 未打印 là PMC chưa in, chưa đưa xuống kho;
@@ -73,16 +75,11 @@ export const syncIssueNotices = async ({ force = false } = {}) => {
         AND ISNULL(h.def03, '') = @printed
         AND ISNULL(h.sheet_sta, '') = @open
         AND NOT EXISTS (SELECT 1 FROM swh.issue_notice n WHERE n.sheet_no = h.sheet_no)
-        AND NOT EXISTS (
-          SELECT 1 FROM dbo.scm_out2 d WITH (NOLOCK)
-          WHERE d.sheet_no = h.sheet_no AND ISNULL(d.project_no, '') <> @ready
-        )
       ORDER BY h.sheet_date DESC`,
     {
       limit: SYNC_LIMIT,
       prefix: PREFIX,
       released: `${RELEASED}%`,
-      ready: LINE_READY,
       printed: PRINTED,
       open: NOT_APPROVED,
     });

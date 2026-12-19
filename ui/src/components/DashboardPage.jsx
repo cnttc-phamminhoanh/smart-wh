@@ -1,15 +1,15 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  AlertTriangle, ArrowDownToLine, CalendarDays, CheckCircle2, Clock, ExternalLink, FileSpreadsheet,
-  GripVertical, HelpCircle, Package, PackagePlus, RefreshCw, Search, Trash2, Truck, Undo2, Wallet,
-  Warehouse, Wrench, X,
+  AlertOctagon, AlertTriangle, ArrowDownToLine, BellRing, CalendarDays, CheckCircle2, Clock,
+  ExternalLink, FileSpreadsheet, GripVertical, HelpCircle, Package, PackagePlus, RefreshCw, Search,
+  Timer, Trash2, TrendingDown, Truck, Undo2, Wallet, Warehouse, Wrench, X,
 } from 'lucide-react';
 
 import { api } from '../api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import useAutoRefresh from '../lib/useAutoRefresh.js';
-import { formatCompact, formatDate, formatNumber, formatPercent, formatUsd } from '../lib/format.js';
+import { formatCompact, formatDate, formatMoney, formatNumber, formatPercent, formatUsd } from '../lib/format.js';
 
 /**
  * Năm thẻ KPI bấm được: mỗi thẻ mở bảng chi tiết lấy đúng nguồn dữ liệu của thẻ đó
@@ -492,7 +492,7 @@ const KPI_CACHE = new Map();
 const KPI_PENDING = new Map();
 
 function loadKpiDetail(params) {
-  const key = `${params.kind}|${params.q}|${params.page}|${params.pageSize}|${params.group ?? ''}|${params.bucket ?? ''}|${params.mat ?? ''}`;
+  const key = `${params.kind}|${params.q}|${params.page}|${params.pageSize}|${params.group ?? ''}|${params.bucket ?? ''}|${params.mat ?? ''}|${params.year ?? ''}`;
   if (KPI_CACHE.has(key)) return Promise.resolve(KPI_CACHE.get(key));
   if (KPI_PENDING.has(key)) return KPI_PENDING.get(key);
   const request = api.kpiDetail(params)
@@ -507,32 +507,27 @@ function loadKpiDetail(params) {
 }
 
 /**
- * Biểu đồ của thẻ "giá trị lô giao sớm": bảng số liệu theo TỪNG MÃ M (M1–M6) và 4 mức
- * giao sớm, mỗi nhóm hàng một khối riêng. Ô càng đậm = càng nhiều lô.
- * Bấm một ô để bảng chi tiết chỉ còn đúng mã M + mức sớm đó; bấm mã M hoặc bấm tên mức
- * sớm ở đầu cột để lọc riêng từng thứ.
+ * Biểu đồ của thẻ "giá trị lô giao sớm": 4 thẻ dọc theo mức giao sớm, mỗi thẻ một tổng số
+ * và tách tiếp theo mã M của hai nhóm hàng (may mặc M1–M3, đồ chơi M4–M6).
+ * Bấm tên mức sớm để lọc cả mức; bấm một mã M để lọc đúng mã đó trong mức ấy.
  */
 const EARLY_SECTIONS = [
   { group: 'garment', mats: ['M1', 'M2', 'M3'] },
   { group: 'toy', mats: ['M4', 'M5', 'M6'] },
 ];
-/* Màu 4 mức sớm lấy đúng thang cảnh báo đang dùng ở kho (xanh → vàng → cam → đỏ đất). */
-const EARLY_TONE = { lt7: '#4f9a6d', '7to10': '#b08a17', '10to15': '#b3692b', gt15: '#c14b4b' };
 
 function EarlyChart({ panel, pick, onPick }) {
   const { t } = useI18n();
   /* Số liệu đang xem: số lô hay giá trị tiền. */
   const [metric, setMetric] = useState('lots');
   const buckets = panel?.buckets ?? [];
-  const mats = panel?.mats ?? [];
-  const groups = panel?.groups ?? [];
   const cellAt = useMemo(() => new Map(
     (panel?.cells ?? []).map((cell) => [`${cell.mat}|${cell.bucket}`, cell]),
   ), [panel]);
   const amountOf = (key) => (metric === 'usd' ? (key?.amount ?? 0) : (key?.lots ?? 0));
-  const max = Math.max(1, ...(panel?.cells ?? []).map(amountOf));
-  const show = (key) => (metric === 'usd'
-    ? formatUsd(key?.amount ?? 0)
+  /* Trong thẻ nhỏ, giá trị chỉ in số (không kèm $) để cộng lại vẫn khớp số tổng. */
+  const showTight = (key) => (metric === 'usd'
+    ? formatMoney(key?.amount ?? 0)
     : formatNumber(key?.lots ?? 0));
   const cellOf = (mat, bucket) => cellAt.get(`${mat}|${bucket}`) ?? { lots: 0, amount: 0 };
   const isCellOn = (mat, bucket) => pick.mat === mat && pick.bucket === bucket;
@@ -541,105 +536,338 @@ function EarlyChart({ panel, pick, onPick }) {
     <section className="db-early">
       <header className="db-early-head">
         <h4>{t('db.early.title')}</h4>
-        <div className="db-early-metric">
-          {['lots', 'usd'].map((key) => (
-            <button
-              key={key}
-              type="button"
-              data-on={metric === key ? 'true' : undefined}
-              onClick={() => setMetric(key)}
-            >
-              {t(`db.early.metric.${key}`)}
+        {/* Cụm bên phải: nhãn lọc đang bật (nếu có) rồi tới công tắc Số lô / Giá trị. */}
+        <div className="db-early-right">
+          {(pick.mat || pick.bucket) && (
+            <button type="button" className="db-early-clear" onClick={() => onPick({ mat: '', bucket: '' })}>
+              {pick.mat || ''}
+              {pick.mat && pick.bucket ? ' · ' : ''}
+              {pick.bucket ? t(`db.early.bucket.${pick.bucket}`) : ''}
+              <X size={10} />
             </button>
-          ))}
+          )}
+          <div className="db-early-metric">
+            {['lots', 'usd'].map((key) => (
+              <button
+                key={key}
+                type="button"
+                data-on={metric === key ? 'true' : undefined}
+                onClick={() => setMetric(key)}
+              >
+                {t(`db.early.metric.${key}`)}
+              </button>
+            ))}
+          </div>
         </div>
-        {(pick.mat || pick.bucket) && (
-          <button type="button" className="db-early-clear" onClick={() => onPick({ mat: '', bucket: '' })}>
-            {pick.mat || ''}
-            {pick.mat && pick.bucket ? ' · ' : ''}
-            {pick.bucket ? t(`db.early.bucket.${pick.bucket}`) : ''}
-            <X size={10} />
-          </button>
-        )}
       </header>
 
-      <div className="db-early-card">
-        <div className="db-early-srow db-early-bhead">
-          <span className="db-early-lead">{t('db.early.mat')}</span>
-          {buckets.map((bucket) => (
+      <div className="db-early-grid">
+        {buckets.map((bucket) => (
+          <article
+            className="db-early-bcard"
+            data-bucket={bucket.key}
+            data-on={pick.bucket === bucket.key && !pick.mat ? 'true' : undefined}
+            key={bucket.key}
+          >
             <button
-              key={bucket.key}
               type="button"
-              className="db-early-b"
-              data-on={pick.bucket === bucket.key && !pick.mat ? 'true' : undefined}
+              className="db-early-bt"
               onClick={() => onPick({ mat: '', bucket: pick.bucket === bucket.key ? '' : bucket.key })}
               title={`${t(`db.early.bucket.${bucket.key}`)} · ${formatNumber(bucket.lots)} ${t('db.unit.lot')} · ${formatUsd(bucket.amount)}`}
             >
               {t(`db.early.bucket.${bucket.key}`)}
             </button>
-          ))}
-          <span className="db-early-tot is-head">{t('db.early.total')}</span>
-        </div>
-
-        {EARLY_SECTIONS.map((section) => {
-          const group = groups.find((row) => row.group === section.group);
-          return (
-            <div className="db-early-block" key={section.group}>
-              <div className="db-early-sec" data-group={section.group}>
-                <i />
-                <span>{t(`db.early.group.${section.group}`)}</span>
-                <b>{formatNumber(group?.lots ?? 0)} {t('db.unit.lot')}</b>
-                <em>{formatUsd(group?.amount ?? 0)}</em>
-              </div>
-              {section.mats.map((mat) => {
-                const row = mats.find((item) => item.mat === mat);
-                return (
-                  <div className="db-early-srow" key={mat}>
-                    <button
-                      type="button"
-                      className="db-early-mat"
-                      data-on={pick.mat === mat && !pick.bucket ? 'true' : undefined}
-                      onClick={() => onPick({ mat: pick.mat === mat ? '' : mat, bucket: '' })}
-                      title={`${mat} · ${formatNumber(row?.lots ?? 0)} ${t('db.unit.lot')} · ${formatUsd(row?.amount ?? 0)}`}
-                    >
-                      {mat}
-                    </button>
-                    {buckets.map((bucket) => {
-                      const cell = cellOf(mat, bucket.key);
-                      const value = amountOf(cell);
-                      /* Ô càng nhiều lô thì nền càng đậm — liếc là thấy chỗ nào nặng nhất. */
-                      const alpha = value ? 10 + Math.round((value / max) * 28) : 0;
-                      return (
-                        <span className="db-early-cellwrap" key={bucket.key}>
-                          <button
-                            type="button"
-                            className="db-early-pill"
-                            data-on={isCellOn(mat, bucket.key) ? 'true' : undefined}
-                            data-zero={value ? undefined : 'true'}
-                            style={{ '--tone': EARLY_TONE[bucket.key], '--a': `${alpha}%` }}
-                            onClick={() => onPick(isCellOn(mat, bucket.key)
-                              ? { mat: '', bucket: '' }
-                              : { mat, bucket: bucket.key })}
-                            title={`${mat} · ${t(`db.early.bucket.${bucket.key}`)} · ${formatNumber(cell.lots)} ${t('db.unit.lot')} · ${formatUsd(cell.amount)}`}
-                          >
-                            {value ? show(cell) : '–'}
-                          </button>
-                        </span>
-                      );
-                    })}
-                    <span className="db-early-tot">
-                      <b>{show(row)}</b>
-                      <em>{metric === 'usd' ? `${formatNumber(row?.lots ?? 0)} ${t('db.unit.lot')}` : formatUsd(row?.amount ?? 0)}</em>
-                    </span>
-                  </div>
-                );
-              })}
+            <div className="db-early-big">
+              <b>{metric === 'usd' ? formatUsd(bucket.amount) : formatNumber(bucket.lots)}</b>
+              {metric === 'lots' && <i>{t('db.unit.lot')}</i>}
             </div>
-          );
-        })}
+            <span className="db-early-sub">
+              {metric === 'usd'
+                ? `${formatNumber(bucket.lots)} ${t('db.unit.lot')}`
+                : formatUsd(bucket.amount)}
+            </span>
+            <span className="db-early-div" />
+            {EARLY_SECTIONS.map((section) => (
+              <div className="db-early-grow" key={section.group}>
+                <span className="db-early-gname">{t(`db.early.short.${section.group}`)}</span>
+                <span className="db-early-gpills">
+                  {section.mats.map((mat) => {
+                    const cell = cellOf(mat, bucket.key);
+                    const value = amountOf(cell);
+                    return (
+                      <button
+                        key={mat}
+                        type="button"
+                        className="db-early-gpill"
+                        data-on={isCellOn(mat, bucket.key) ? 'true' : undefined}
+                        data-zero={value ? undefined : 'true'}
+                        onClick={() => onPick(isCellOn(mat, bucket.key)
+                          ? { mat: '', bucket: '' }
+                          : { mat, bucket: bucket.key })}
+                        title={`${mat} · ${t(`db.early.bucket.${bucket.key}`)} · ${formatNumber(cell.lots)} ${t('db.unit.lot')} · ${formatUsd(cell.amount)}`}
+                      >
+                        <span>{mat}</span>
+                        <b>{value ? showTight(cell) : '–'}</b>
+                      </button>
+                    );
+                  })}
+                </span>
+              </div>
+            ))}
+          </article>
+        ))}
       </div>
     </section>
   );
+}
+
+/**
+ * Biểu đồ của thẻ "tổng giá trị tồn kho" — theo đúng báo cáo BI của khách:
+ * 6 mức tuổi tồn (> 365 / 90–365 / 30–90 / 15–30 / 7–15 / dưới 7 ngày) × mã hàng.
+ * Hai khối (may mặc M1–M3 / đồ chơi M4–M6), mỗi khối 6 thẻ màu theo mức độ đáng lo,
+ * đầu thẻ có icon cảnh báo. Thẻ chỉ cao 3 dòng mã M nên cả biểu đồ hiện trọn, không phải
+ * cuộn.
+ *
+ * Rê chuột vào thẻ hoặc dòng mã M: hiện một thẻ nhỏ (không dùng tooltip mặc định của trình
+ * duyệt) ghi số lô và tiền từng năm nhập kho, để người dùng đọc được ngay trong hộp thoại.
+ * Bấm tên mức để lọc cả mức; bấm một dòng mã M để lọc mã × mức đó. Tổng ở góc phải =
+ * M1–M6 + mã khác, đúng bằng tổng tiền của bảng chi tiết bên dưới.
+ */
+const STOCK_BUCKET_ICONS = {
+  over365: AlertOctagon,
+  d90: AlertTriangle,
+  d30: TrendingDown,
+  d15: BellRing,
+  d7: Timer,
+  normal: CheckCircle2,
+};
+const STOCK_SECTIONS = [
+  { group: 'garment', mats: ['M1', 'M2', 'M3'] },
+  { group: 'toy', mats: ['M4', 'M5', 'M6'] },
+];
+const round2 = (value) => Math.round((Number(value) || 0) * 100) / 100;
+
+/* Thẻ nhỏ hiện khi rê chuột: vẽ ra ngoài hộp thoại (portal) để không bị khung cuộn cắt mất,
+   và tự né mép phải / mép dưới màn hình. */
+function StockTip({ tip }) {
+  if (!tip) return null;
+  const width = 196;
+  const height = 34 + tip.rows.length * 15;
+  const left = tip.x + width + 18 > window.innerWidth ? tip.x - width - 12 : tip.x + 14;
+  const top = tip.y + height + 14 > window.innerHeight ? tip.y - height - 10 : tip.y + 12;
+  return createPortal(
+    <div className="db-stock-tip" style={{ left, top, width }}>
+      <div className="db-stock-tip-h">{tip.title}</div>
+      {tip.sub ? <div className="db-stock-tip-sub">{tip.sub}</div> : null}
+      <div className="db-stock-tip-rows">
+        {tip.rows.map((row) => (
+          <div className="db-stock-tip-row" key={row.k}>
+            <span>{row.k}</span>
+            <b>{row.v}</b>
+          </div>
+        ))}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+function StockChart({ panel, pick, onPick }) {
+  const { t } = useI18n();
+  const [tip, setTip] = useState(null);
+  const buckets = useMemo(() => panel?.buckets ?? [], [panel]);
+  const years = useMemo(() => panel?.years ?? [], [panel]);
+  const cellAt = useMemo(() => new Map(
+    (panel?.cells ?? []).map((cell) => [`${cell.mat}|${cell.bucket}|${cell.year}`, cell]),
+  ), [panel]);
+
+  /* Một ô trên thẻ gộp các năm nhập kho lại thành một con số, kèm số lô cho thẻ nhỏ. */
+  const amountAt = (mat, bucketKey) => round2(years
+    .reduce((sum, year) => sum + (cellAt.get(`${mat}|${bucketKey}|${year}`)?.amount ?? 0), 0));
+  const lotsAt = (mat, bucketKey) => years
+    .reduce((sum, year) => sum + (cellAt.get(`${mat}|${bucketKey}|${year}`)?.lots ?? 0), 0);
+  /* Mỗi khối có tổng riêng cho từng mức tuổi, đúng như báo cáo BI: cộng 3 mã M của khối. */
+  const sectionAmount = (section, bucketKey) => round2(section.mats
+    .reduce((sum, mat) => sum + amountAt(mat, bucketKey), 0));
+  const sectionLots = (section, bucketKey) => section.mats
+    .reduce((sum, mat) => sum + lotsAt(mat, bucketKey), 0);
+  const place = (event, next) => setTip({ ...next, x: event.clientX, y: event.clientY });
+  const move = (event) => setTip((prev) => (prev ? { ...prev, x: event.clientX, y: event.clientY } : prev));
+
+  /* Năm không có lô nào thì ghi "–" cho gọn mắt, không hiện 0,00. */
+  const yearCell = (value) => ({ v: value ? formatMoney(value) : '–' });
+
+  /* Thẻ nhỏ của một thẻ mức tuổi: tên mức, dải ngày, số lô của khối và tiền từng năm. */
+  const cardTip = (section, bucket) => ({
+    title: t(`db.stock.status.${bucket.key}`),
+    sub: `${t(`db.stock.range.${bucket.key}`)} · ${formatNumber(sectionLots(section, bucket.key))} ${t('db.unit.lot')}`,
+    rows: [
+      /* Nhãn ngắn "M1–M3" / "M4–M6" cho vừa một dòng, không xuống hàng. */
+      { k: `${section.mats[0]}–${section.mats[section.mats.length - 1]}`, v: formatUsd(sectionAmount(section, bucket.key)) },
+      ...years.map((year) => ({
+        k: String(year),
+        ...yearCell(round2(section.mats
+          .reduce((sum, mat) => sum + (cellAt.get(`${mat}|${bucket.key}|${year}`)?.amount ?? 0), 0))),
+      })),
+    ],
+  });
+
+  /* Thẻ nhỏ của một dòng mã M: số lô và tiền từng năm của đúng mã đó trong mức tuổi này. */
+  const matTip = (mat, bucket) => ({
+    title: `${mat} · ${t(`db.stock.status.${bucket.key}`)}`,
+    sub: `${t(`db.stock.range.${bucket.key}`)} · ${formatNumber(lotsAt(mat, bucket.key))} ${t('db.unit.lot')}`,
+    rows: years.map((year) => ({
+      k: String(year),
+      ...yearCell(cellAt.get(`${mat}|${bucket.key}|${year}`)?.amount ?? 0),
+    })),
+  });
+
+  return (
+    <section className="db-stock">
+      <header className="db-stock-head">
+        <h4>{t('db.stock.title')}</h4>
+        <div className="db-stock-right">
+          {(pick.mat || pick.bucket || pick.year) && (
+            <button type="button" className="db-early-clear" onClick={() => onPick({ mat: '', bucket: '', year: '' })}>
+              {[pick.mat === 'other' ? t('db.stock.otherShort') : pick.mat,
+                pick.bucket ? t(`db.stock.status.${pick.bucket}`) : '', pick.year]
+                .filter(Boolean).join(' · ')}
+              <X size={10} />
+            </button>
+          )}
+          <span className="db-stock-total">
+            {formatUsd(panel?.total ?? 0)}
+            <small>
+              M1–M6 {formatUsd(panel?.amount ?? 0)}
+              {' · '}
+              {t('db.stock.otherShort')} {formatUsd(panel?.other?.amount ?? 0)}
+            </small>
+          </span>
+        </div>
+      </header>
+
+      {STOCK_SECTIONS.map((section) => (
+        <div className="db-stock-block" key={section.group}>
+          <h5 className="db-stock-sh">{t(`db.stock.section.${section.group}`)}</h5>
+          <div className="db-stock-grid">
+            {buckets.map((bucket) => {
+              const Icon = STOCK_BUCKET_ICONS[bucket.key];
+              return (
+                <article className="db-stock-card" data-bucket={bucket.key} key={bucket.key}>
+                  <button
+                    type="button"
+                    className="db-stock-ht"
+                    data-on={pick.bucket === bucket.key && !pick.mat ? 'true' : undefined}
+                    onClick={() => onPick({ mat: '', bucket: pick.bucket === bucket.key ? '' : bucket.key, year: '' })}
+                    onMouseEnter={(event) => place(event, cardTip(section, bucket))}
+                    onMouseMove={move}
+                    onMouseLeave={() => setTip(null)}
+                    onBlur={() => setTip(null)}
+                  >
+                    {Icon ? <Icon size={11} /> : null}
+                    <span>{t(`db.stock.status.${bucket.key}`)}</span>
+                    {/* Dải ngày để cùng dòng với tên mức (không xuống hàng), chữ nhỏ và
+                        nhạt hơn để tên mức vẫn là thứ đập vào mắt trước. */}
+                    <em>{t(`db.stock.range.${bucket.key}`)}</em>
+                  </button>
+                  <div className="db-stock-big">{formatUsd(sectionAmount(section, bucket.key))}</div>
+                  {section.mats.map((mat) => {
+                    const amount = amountAt(mat, bucket.key);
+                    const on = pick.mat === mat && pick.bucket === bucket.key && !pick.year;
+                    return (
+                      <button
+                        type="button"
+                        className="db-stock-mrow"
+                        key={mat}
+                        data-on={on ? 'true' : undefined}
+                        data-zero={amount ? undefined : 'true'}
+                        onClick={() => onPick(on
+                          ? { mat: '', bucket: '', year: '' }
+                          : { mat, bucket: bucket.key, year: '' })}
+                        onMouseEnter={(event) => place(event, matTip(mat, bucket))}
+                        onMouseMove={move}
+                        onMouseLeave={() => setTip(null)}
+                        onBlur={() => setTip(null)}
+                      >
+                        <span className="db-stock-mat">{mat}</span>
+                        <b>{amount ? formatMoney(amount) : '–'}</b>
+                      </button>
+                    );
+                  })}
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      ))}
+
+      {/* Mã ngoài M1–M6 (J4, RI…): ghi riêng một dòng để tổng M1–M6 + dòng này = tổng bảng. */}
+      <div className="db-stock-other">
+        {t('db.stock.other')}: <b>{formatUsd(panel?.other?.amount ?? 0)}</b>
+        {panel?.other?.lots ? <i>{formatNumber(panel.other.lots)} {t('db.unit.lot')}</i> : null}
+      </div>
+
+      <StockTip tip={tip} />
+    </section>
+  );
+}
+
+/**
+ * Kéo hộp thoại bằng thanh tiêu đề, dùng chung cho mọi popup KPI.
+ *
+ * Lưu ý về lỗi "giật giật, mờ mờ": nếu người dùng đang bôi đen chữ trong hộp rồi nắm thanh
+ * tiêu đề kéo, trình duyệt sẽ hiểu là kéo "khối chữ đang chọn" (hiện ảnh ma mờ và giật).
+ * Vì vậy khi bắt đầu kéo ta xoá vùng chọn và chặn thao tác mặc định của chuột.
+ */
+function useModalDrag() {
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const from = useRef(null);
+  const modalRef = useRef(null);
+  /* Giữ hộp thoại trong tầm nhìn: ngang thì canh giữa nên chỉ dịch được trong khoảng trống
+     mỗi bên; dọc thì cho kéo xuống khá sâu (để lộ hàng thẻ KPI phía trên) nhưng luôn còn
+     ít nhất 200px hộp thoại trên màn hình, không mất hút. */
+  const clamp = (x, y) => {
+    const el = modalRef.current;
+    if (!el) return { x, y };
+    const top = (window.innerHeight - el.offsetHeight) / 2;
+    const side = Math.max(0, (window.innerWidth - el.offsetWidth) / 2 - 8);
+    const minY = 8 - top;
+    const maxY = Math.max(minY, window.innerHeight - 200 - top);
+    return {
+      x: Math.min(side, Math.max(-side, x)),
+      y: Math.min(maxY, Math.max(minY, y)),
+    };
+  };
+  return {
+    offset,
+    modalRef,
+    style: { transform: `translate(${offset.x}px, ${offset.y}px)` },
+    headProps: {
+      onPointerDown: (event) => {
+        if (event.button !== 0) return;
+        if (event.target.closest('input,textarea,button,a,label,select')) return;
+        window.getSelection?.()?.removeAllRanges();
+        event.preventDefault();
+        from.current = { x: event.clientX, y: event.clientY, ox: offset.x, oy: offset.y };
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+      },
+      onPointerMove: (event) => {
+        const start = from.current;
+        if (!start) return;
+        setOffset(clamp(start.ox + event.clientX - start.x, start.oy + event.clientY - start.y));
+      },
+      onPointerUp: (event) => {
+        if (!from.current) return;
+        from.current = null;
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      },
+      onPointerCancel: (event) => {
+        if (!from.current) return;
+        from.current = null;
+        event.currentTarget.releasePointerCapture?.(event.pointerId);
+      },
+    },
+  };
 }
 
 /**
@@ -648,11 +876,13 @@ function EarlyChart({ panel, pick, onPick }) {
  */
 function KpiDetailPanel({ kind, onClose }) {
   const { t } = useI18n();
+  const drag = useModalDrag();
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
   const [page, setPage] = useState(1);
-  /* Thẻ giao sớm: mã M + mức sớm đang lọc (bấm từ biểu đồ). */
-  const [pick, setPick] = useState({ mat: '', bucket: '' });
+  /* Biểu đồ đang bấm: mã M + mức (mức sớm của thẻ giao sớm, mức tuổi tồn của thẻ tồn kho)
+     + năm nhập kho (chỉ thẻ tồn kho mới có năm). */
+  const [pick, setPick] = useState({ mat: '', bucket: '', year: '' });
   const [state, setState] = useState({
     rows: [], total: null, pages: 1, totalAmount: 0, panel: null, loading: true,
   });
@@ -667,14 +897,14 @@ function KpiDetailPanel({ kind, onClose }) {
 
   useEffect(() => {
     setPage(1);
-    setPick({ mat: '', bucket: '' });
+    setPick({ mat: '', bucket: '', year: '' });
   }, [kind]);
 
   useEffect(() => {
     let alive = true;
     setState((prev) => ({ ...prev, loading: true }));
     loadKpiDetail({
-      kind, q: term, page, pageSize: 50, mat: pick.mat, bucket: pick.bucket,
+      kind, q: term, page, pageSize: 50, mat: pick.mat, bucket: pick.bucket, year: pick.year,
     })
       .then((result) => {
         if (!alive) return;
@@ -691,13 +921,15 @@ function KpiDetailPanel({ kind, onClose }) {
         if (alive) setState((prev) => ({ ...prev, loading: false }));
       });
     return () => { alive = false; };
-  }, [kind, term, page, pick.mat, pick.bucket]);
+  }, [kind, term, page, pick.mat, pick.bucket, pick.year]);
 
   /* Bấm lại đúng ô đang chọn (hoặc nút X) thì bỏ lọc. */
   const togglePick = (next) => {
     setPage(1);
     setPick((current) => (
-      current.mat === next.mat && current.bucket === next.bucket ? { mat: '', bucket: '' } : next
+      current.mat === next.mat && current.bucket === next.bucket && current.year === next.year
+        ? { mat: '', bucket: '', year: '' }
+        : next
     ));
   };
 
@@ -772,8 +1004,9 @@ function KpiDetailPanel({ kind, onClose }) {
   return createPortal(
     <div className="po-modal-root" role="dialog" aria-modal="true" aria-label={t(`db.kpi.${kind}`)}>
       <div className="po-modal-backdrop" onClick={onClose} aria-hidden="true" />
-      <section className="po-modal db-kpi-modal" data-kind={kind}>
-        <header className="db-kpi-head">
+      <section className="po-modal db-kpi-modal" data-kind={kind} ref={drag.modalRef} style={drag.style}>
+        <header className="db-kpi-head" {...drag.headProps} title={t('db.fail.dragHint')}>
+          <GripVertical size={13} className="db-kpi-grip" />
           <h3>{t(`db.kpi.${kind}`)}</h3>
           <span className="db-kpi-total">
             {state.total === null ? '…' : formatNumber(state.total)} {t('db.kpi.count')}
@@ -781,14 +1014,6 @@ function KpiDetailPanel({ kind, onClose }) {
           {state.totalAmount > 0 && (
             <span className="db-kpi-sum">{formatUsd(state.totalAmount)}</span>
           )}
-          <label className="db-search">
-            <Search size={13} />
-            <input
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={t('db.kpi.search')}
-            />
-          </label>
           <button type="button" className="db-kpi-close" onClick={onClose} title={t('db.kpi.close')}>
             <X size={13} />
           </button>
@@ -796,6 +1021,27 @@ function KpiDetailPanel({ kind, onClose }) {
         {kind === 'early' && state.panel && (
           <EarlyChart panel={state.panel} pick={pick} onPick={togglePick} />
         )}
+        {kind === 'stock' && state.panel && (
+          <StockChart panel={state.panel} pick={pick} onPick={togglePick} />
+        )}
+        {/* Tiêu đề bảng chi tiết + số dòng bên trái, ô tìm kiếm bên phải — cả hai nằm sát
+            ngay trên bảng để thấy rõ ô tìm lọc chính bảng này. */}
+        <div className="db-kpi-tools">
+          <h4 className="db-kpi-tools-title">
+            {t('db.kpi.tableTitle')}
+            <span className="db-kpi-tools-count">
+              {state.total === null ? '…' : t('db.detail.rows', { n: formatNumber(state.total) })}
+            </span>
+          </h4>
+          <label className="db-search db-kpi-search">
+            <Search size={13} />
+            <input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder={t('db.kpi.search')}
+            />
+          </label>
+        </div>
         <div className="db-kpi-body">
           <table className="db-table db-kpi-table">
             <colgroup>
@@ -1029,8 +1275,7 @@ function FailKpiPanel({ onClose }) {
      Bấm lại (hoặc bấm dòng Tổng, hoặc nút X) thì bỏ lọc. */
   const [pick, setPick] = useState(null);
   /* Kéo hộp thoại: dịch chuyển theo con trỏ, để vừa xem thẻ KPI vừa xem hộp thoại. */
-  const [drag, setDrag] = useState({ x: 0, y: 0 });
-  const dragStart = useRef(null);
+  const drag = useModalDrag();
   const [state, setState] = useState({ data: null, loading: true });
 
   useEffect(() => {
@@ -1051,23 +1296,6 @@ function FailKpiPanel({ onClose }) {
       window.removeEventListener('keydown', onKey);
     };
   }, [onClose]);
-
-  const onDragStart = (event) => {
-    if (event.button !== 0) return;
-    if (event.target.closest('input,button,a,label,select')) return;
-    dragStart.current = { x: event.clientX, y: event.clientY, ox: drag.x, oy: drag.y };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-  const onDragMove = (event) => {
-    const from = dragStart.current;
-    if (!from) return;
-    setDrag({ x: from.ox + event.clientX - from.x, y: from.oy + event.clientY - from.y });
-  };
-  const onDragEnd = (event) => {
-    if (!dragStart.current) return;
-    dragStart.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
-  };
 
   const togglePick = (kind, key) => {
     setPick((cur) => (cur && cur.kind === kind && cur.key === key ? null : { kind, key }));
@@ -1174,14 +1402,12 @@ function FailKpiPanel({ onClose }) {
       <div className="po-modal-backdrop" onClick={onClose} aria-hidden="true" />
       <section
         className="po-modal db-kpi-modal db-fail-modal"
-        style={{ transform: `translate(${drag.x}px, ${drag.y}px)` }}
+        ref={drag.modalRef}
+        style={drag.style}
       >
         <header
           className="db-kpi-head"
-          onPointerDown={onDragStart}
-          onPointerMove={onDragMove}
-          onPointerUp={onDragEnd}
-          onPointerCancel={onDragEnd}
+          {...drag.headProps}
           title={t('db.fail.dragHint')}
         >
           <GripVertical size={13} className="db-fail-grip" />
@@ -1718,6 +1944,22 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
       .catch(() => setKpiSum(null));
     return () => controller.abort();
   }, [tick, dataMode]);
+
+  /* Thẻ "giá trị lô hàng giao sớm" phải quét phiếu mua hàng của 6 tháng (hơn 24 nghìn dòng)
+     nên lần đầu mở thường chậm hơn các thẻ khác. Nạp sẵn ngay sau khi dashboard có số, lúc
+     máy rảnh, để cú bấm đầu tiên vẫn mở tức thì. Đã nhớ trong KPI_CACHE nên lần sau không gọi lại. */
+  useEffect(() => {
+    if (!active || !kpiSum) return undefined;
+    const run = () => {
+      loadKpiDetail({ kind: 'early', q: '', page: 1, pageSize: 50 }).catch(() => {});
+    };
+    if (typeof window.requestIdleCallback === 'function') {
+      const idle = window.requestIdleCallback(run, { timeout: 3000 });
+      return () => window.cancelIdleCallback(idle);
+    }
+    const timer = setTimeout(run, 900);
+    return () => clearTimeout(timer);
+  }, [active, kpiSum]);
 
   // Dải chi tiết dưới biểu đồ, đổi theo cột / vòng tròn đang rê chuột
   const [barTip, showBarTip, hideBarTip] = useHoverTip();

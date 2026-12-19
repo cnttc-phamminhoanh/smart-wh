@@ -93,6 +93,14 @@ export const formatUsd = (value) => {
   return getLang() === 'zh' ? `${text} $` : `$ ${text}`;
 };
 
+/** Số tiền không kèm ký hiệu tiền tệ — dùng trong ô hẹp mà nhãn USD đã ghi sẵn. */
+export const formatMoney = (value) => {
+  if (value === null || value === undefined || value === '') return '–';
+  const number = Number(value);
+  if (!Number.isFinite(number)) return '–';
+  return getFormatter('n', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(number);
+};
+
 /** Dương = trễ (cảnh báo đỏ), âm = còn hạn / về sớm (bình thường). */
 export const gapTone = (value) => {
   if (value === null || value === undefined) return 'zero';

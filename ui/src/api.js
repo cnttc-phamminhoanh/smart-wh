@@ -148,7 +148,7 @@ export const api = {
   /* 4 con số KPI + bảng chi tiết khi bấm vào thẻ (dữ liệu mua hàng thật trong ERP). */
   kpiSummary: (signal) => request('/api/dashboard/kpi', { signal }),
   kpiDetail: ({
-    kind = 'stock', q = '', page = 1, pageSize = 50, group = '', bucket = '', mat = '',
+    kind = 'stock', q = '', page = 1, pageSize = 50, group = '', bucket = '', mat = '', year = '',
   } = {}, signal) => {
     const params = new URLSearchParams({
       kind, page: String(page), pageSize: String(pageSize),
@@ -158,6 +158,7 @@ export const api = {
     if (group) params.set('group', group);
     if (bucket) params.set('bucket', bucket);
     if (mat) params.set('mat', mat);
+    if (year) params.set('year', String(year));
     return request(`/api/dashboard/kpi/detail?${params.toString()}`, { signal });
   },
   /* Thẻ lô hàng lỗi: kế hoạch xử lý + cảnh báo tuổi tồn + danh sách chi tiết (kho 154). */

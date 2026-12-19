@@ -163,6 +163,114 @@ const fillNames = async (rows) => {
   return rows;
 };
 
+/*
+ * Thẻ "tổng giá trị tồn kho": 6 mức tuổi tồn đúng câu SQL của khách (số ngày tính từ ngày
+ * nhập kho chính thức, lô chưa có phiếu nhận thì lấy ngày nhập kho trong sổ tồn):
+ *   > 365 ngày → đặc biệt chú ý, 90–365 → đáng lo ngại, 30–90 → chú ý giải quyết,
+ *   15–30 → cảnh báo bất thường, 7–15 → gần đến hạn xuất, dưới 7 → bình thường.
+ * Mỗi ô là một mã M (M1–M6) × mức tuổi × năm nhập kho, để giao diện vẽ đúng như báo cáo BI.
+ */
+const STOCK_STATUS_KEYS = ['over365', 'd90', 'd30', 'd15', 'd7', 'normal'];
+const STOCK_MAT_KEYS = ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'];
+
+const stockStatusOf = (days) => {
+  const value = days === null || days === undefined ? 0 : Number(days) || 0;
+  if (value > 365) return 'over365';
+  if (value >= 90) return 'd90';
+  if (value >= 30) return 'd30';
+  if (value >= 15) return 'd15';
+  if (value >= 7) return 'd7';
+  return 'normal';
+};
+
+const stockMatOf = (matNo) => {
+  const head = String(matNo ?? '').slice(0, 2).toUpperCase();
+  return STOCK_MAT_KEYS.includes(head) ? head : '';
+};
+
+/**
+ * Biểu đồ thẻ tồn kho: mã M × mức tuổi tồn × năm, kèm phần "mã khác" (ngoài M1–M6) để
+ * tổng biểu đồ + mã khác = tổng của bảng chi tiết, người dùng cộng tay không thấy lệch.
+ * Cộng từ chính các ô đã làm tròn 2 số lẻ, giống cách làm của biểu đồ giao sớm.
+ */
+const stockPanelOf = (rows) => {
+  const cells = new Map();
+  const years = new Set();
+  let rawTotal = 0;
+  rows.forEach((row) => {
+    const money = Number(row.usd) || 0;
+    rawTotal += money;
+    /* Mã ngoài M1–M6 vẫn có tuổi tồn nên vẫn xếp vào biểu đồ, gom vào một hàng "other":
+       nhờ vậy cộng mọi ô trong biểu đồ ra đúng tổng tiền của bảng chi tiết. */
+    const mat = stockMatOf(row.matNo) || 'other';
+    const bucket = stockStatusOf(row.days);
+    const year = Number(String(row.whDate ?? '').slice(0, 4)) || 0;
+    if (year) years.add(year);
+    const key = `${mat}|${bucket}|${year}`;
+    const cell = cells.get(key) ?? { mat, bucket, year, lots: 0, amount: 0 };
+    cell.lots += 1;
+    cell.amount += money;
+    cells.set(key, cell);
+  });
+
+  const rounded = [...cells.values()]
+    .map((cell) => ({ ...cell, amount: round2(cell.amount) }))
+    .sort((a, b) => ((STOCK_MAT_KEYS.indexOf(a.mat) + 1 || 99) - (STOCK_MAT_KEYS.indexOf(b.mat) + 1 || 99))
+      || (STOCK_STATUS_KEYS.indexOf(a.bucket) - STOCK_STATUS_KEYS.indexOf(b.bucket))
+      || b.year - a.year);
+
+  const mats = STOCK_MAT_KEYS.map((mat) => ({ mat, lots: 0, amount: 0 }));
+  const matAt = new Map(mats.map((item) => [item.mat, item]));
+  const buckets = STOCK_STATUS_KEYS.map((key) => ({ key, lots: 0, amount: 0 }));
+  const bucketAt = new Map(buckets.map((item) => [item.key, item]));
+  const other = { lots: 0, amount: 0 };
+  let lots = 0;
+  let amount = 0;
+  rounded.forEach((cell) => {
+    if (cell.mat === 'other') {
+      other.lots += cell.lots;
+      other.amount = round2(other.amount + cell.amount);
+      return;
+    }
+    const mat = matAt.get(cell.mat);
+    const bucket = bucketAt.get(cell.bucket);
+    if (mat) {
+      mat.lots += cell.lots;
+      mat.amount = round2(mat.amount + cell.amount);
+    }
+    if (bucket) {
+      bucket.lots += cell.lots;
+      bucket.amount = round2(bucket.amount + cell.amount);
+    }
+    lots += cell.lots;
+    amount = round2(amount + cell.amount);
+  });
+
+  /* Làm tròn từng ô có thể lệch vài xu so với tổng thật: dồn phần lệch vào ô "mã khác" lớn
+     nhất, để cộng mọi ô trong biểu đồ ra đúng tổng tiền của bảng chi tiết. */
+  const drift = round2(round2(rawTotal) - round2(amount + other.amount));
+  if (drift) {
+    const target = rounded.filter((cell) => cell.mat === 'other').sort((a, b) => b.amount - a.amount)[0];
+    if (target) {
+      target.amount = round2(target.amount + drift);
+      other.amount = round2(other.amount + drift);
+    }
+  }
+
+  return {
+    mats,
+    buckets,
+    years: [...years].sort((a, b) => b - a),
+    cells: rounded,
+    /* "other" = mã ngoài M1–M6. Tổng biểu đồ = amount (M1–M6) + other.amount, đúng bằng
+       tổng tiền của bảng chi tiết, người dùng cộng tay không thấy lệch. */
+    other,
+    lots,
+    amount,
+    total: round2(amount + other.amount),
+  };
+};
+
 /* Thứ tự nhóm tuổi tồn kho của hàng lỗi — dùng khoá dịch ở giao diện. */
 const AGE_KEYS = { 1: 'over3m', 2: 'm1to3', 3: 'over15d', 4: 'under15d', 5: 'total' };
 
@@ -238,9 +346,30 @@ const earlyPanelOf = (rows) => {
     .map((cell) => ({ ...cell, amount: round2(cell.amount) }))
     .sort((a, b) => (EARLY_MAT_KEYS.indexOf(a.mat) - EARLY_MAT_KEYS.indexOf(b.mat))
       || (EARLY_BUCKET_KEYS.indexOf(a.bucket) - EARLY_BUCKET_KEYS.indexOf(b.bucket)));
-  mats.forEach((mat) => { mat.amount = round2(mat.amount); });
-  buckets.forEach((bucket) => { bucket.amount = round2(bucket.amount); });
-  groups.forEach((group) => { group.amount = round2(group.amount); });
+  /* Cộng lại từ chính các ô đã làm tròn: số tổng trên thẻ luôn bằng đúng tổng các mã M
+   * (nếu cộng từ số thô rồi mới làm tròn thì lệch 1–2 xu, người dùng cộng tay sẽ thấy sai). */
+  mats.forEach((mat) => { mat.lots = 0; mat.amount = 0; });
+  buckets.forEach((bucket) => { bucket.lots = 0; bucket.amount = 0; });
+  groups.forEach((group) => { group.lots = 0; group.amount = 0; });
+  let sumLots = 0;
+  let sumAmount = 0;
+  rounded.forEach((cell) => {
+    const mat = matAt.get(cell.mat);
+    const bucket = bucketAt.get(cell.bucket);
+    mat.lots += cell.lots;
+    mat.amount = round2(mat.amount + cell.amount);
+    bucket.lots += cell.lots;
+    bucket.amount = round2(bucket.amount + cell.amount);
+    const group = groupAt.get(mat.group);
+    if (group) {
+      group.lots += cell.lots;
+      group.amount = round2(group.amount + cell.amount);
+    }
+    sumLots += cell.lots;
+    sumAmount = round2(sumAmount + cell.amount);
+  });
+  lots = sumLots;
+  amount = sumAmount;
   return { mats, buckets, groups, cells: rounded, lots, amount: round2(amount) };
 };
 
@@ -321,6 +450,8 @@ const loadStockLots = async () => {
     matNo: row.matNo,
     matName: row.matName,
     whDate: row.poWhDate,
+    /* Năm nhập kho — dùng để tách từng năm trong biểu đồ tồn kho. */
+    year: Number(String(row.poWhDate ?? '').slice(0, 4)) || 0,
     noPin: Boolean(row.noPin),
     days: row.days,
     aged: row.aged,
@@ -335,7 +466,7 @@ const loadStockLots = async () => {
  * Trả về cùng bộ khoá với cột mà giao diện khai báo cho từng loại thẻ.
  */
 export const getKpiDetail = async ({
-  kind = 'stock', q = '', page = 1, pageSize = 50, group = '', bucket = '', mat = '',
+  kind = 'stock', q = '', page = 1, pageSize = 50, group = '', bucket = '', mat = '', year = '',
 } = {}) => {
   const wanted = KPI_KINDS.includes(kind) ? kind : 'stock';
   let rows = [];
@@ -343,6 +474,9 @@ export const getKpiDetail = async ({
 
   if (wanted === 'stock' || wanted === 'aged') {
     rows = await loadStockLots();
+    /* Biểu đồ luôn tính trên toàn bộ lô tồn kho, không phụ thuộc ô tìm kiếm / ô đang bấm,
+       để các cột không nhảy khi người dùng chọn qua lại. */
+    if (wanted === 'stock') panel = stockPanelOf(rows);
     if (wanted === 'aged') rows = rows.filter((row) => row.aged);
   } else if (wanted === 'early') {
     rows = await getList('early', loadEarly);
@@ -373,17 +507,46 @@ export const getKpiDetail = async ({
     ));
   }
 
+  /* Bấm vào biểu đồ tồn kho: lọc theo mã M (hoặc "other" = mã ngoài M1–M6), mức tuổi tồn
+     và năm nhập kho của đúng ô đó. */
+  if (wanted === 'stock' && (bucket || mat || year || group)) {
+    const rawMat = String(mat ?? '').toLowerCase() === 'other' ? 'other' : stockMatOf(mat);
+    const wantedYear = Number(year) || 0;
+    const matKey = (no) => stockMatOf(no) || 'other';
+    filtered = filtered.filter((row) => {
+      if (rawMat && matKey(row.matNo) !== rawMat) return false;
+      if (bucket && stockStatusOf(row.days) !== bucket) return false;
+      if (wantedYear && row.year !== wantedYear) return false;
+      if (group === 'garment' && !['M1', 'M2', 'M3'].includes(matKey(row.matNo))) return false;
+      if (group === 'toy' && !['M4', 'M5', 'M6'].includes(matKey(row.matNo))) return false;
+      return true;
+    });
+  }
+
   const size = Math.min(Math.max(Number(pageSize) || 50, 10), 200);
   const total = filtered.length;
   const pages = Math.max(1, Math.ceil(total / size));
   const current = Math.min(Math.max(Number(page) || 1, 1), pages);
   const offset = (current - 1) * size;
 
-  const totalAmount = wanted === 'early'
-    ? round2(filtered.reduce((sum, row) => sum + (row.amountRaw ?? row.amount ?? 0), 0))
-    : (wanted === 'stock' || wanted === 'aged'
-      ? round2(filtered.reduce((sum, row) => sum + (row.usd ?? 0), 0))
-      : 0);
+  /* Tồn kho: lấy tổng từ chính các ô của biểu đồ đang được lọc, để số ở dòng tổng của bảng
+     đúng bằng số trên ô / đầu cột người dùng vừa bấm (không lệch 1 xu do làm tròn). */
+  let totalAmount = 0;
+  if (wanted === 'stock') {
+    const wantedMat = String(mat ?? '').toLowerCase() === 'other' ? 'other' : stockMatOf(mat);
+    const wantedYear = Number(year) || 0;
+    const groupMats = group === 'garment' ? ['M1', 'M2', 'M3'] : (group === 'toy' ? ['M4', 'M5', 'M6'] : null);
+    totalAmount = round2((panel?.cells ?? [])
+      .filter((cell) => (!wantedMat || cell.mat === wantedMat)
+        && (!bucket || cell.bucket === bucket)
+        && (!wantedYear || cell.year === wantedYear)
+        && (!groupMats || groupMats.includes(cell.mat)))
+      .reduce((sum, cell) => sum + cell.amount, 0));
+  } else if (wanted === 'early') {
+    totalAmount = round2(filtered.reduce((sum, row) => sum + (row.amountRaw ?? row.amount ?? 0), 0));
+  } else if (wanted === 'aged') {
+    totalAmount = round2(filtered.reduce((sum, row) => sum + (row.usd ?? 0), 0));
+  }
 
   const pageRows = filtered.slice(offset, offset + size);
   if (wanted === 'early' || wanted === 'incoming') await fillNames(pageRows);
