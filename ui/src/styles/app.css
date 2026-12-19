@@ -7434,18 +7434,6 @@ button.pk-date:hover {
 .db-stock-tip-row span { color:#9d8db4; font-weight:800; }
 .db-stock-tip-row b { color:#4a3a63; font-weight:900; }
 
-/* Mã ngoài M1–M6: một dòng nhỏ, để M1–M6 + dòng này = tổng tiền của bảng chi tiết. */.db-stock-other {
-  align-self:flex-end;
-  display:flex;
-  align-items:baseline;
-  gap:6px;
-  font-size:8.8px;
-  font-weight:700;
-  color:#9d8db4;
-  font-variant-numeric:tabular-nums;
-}
-.db-stock-other b { color:#7b6a94; font-weight:900; }
-.db-stock-other i { font-style:normal; font-weight:700; color:#b3a5c6; }
 @media (max-width:1100px) {
   .db-stock-grid { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }

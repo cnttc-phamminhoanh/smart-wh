@@ -737,10 +737,13 @@ function StockChart({ panel, pick, onPick }) {
           )}
           <span className="db-stock-total">
             {formatUsd(panel?.total ?? 0)}
+            {/* Dòng nhỏ tách đúng 2 phần của tổng: M1–M6 và mã ngoài M1–M6 (kèm số lô),
+                để người dùng cộng tay ra đúng tổng, không thắc mắc lệch ở đâu. */}
             <small>
               M1–M6 {formatUsd(panel?.amount ?? 0)}
               {' · '}
               {t('db.stock.otherShort')} {formatUsd(panel?.other?.amount ?? 0)}
+              {panel?.other?.lots ? ` (${formatNumber(panel.other.lots)} ${t('db.unit.lot')})` : ''}
             </small>
           </span>
         </div>
@@ -800,12 +803,6 @@ function StockChart({ panel, pick, onPick }) {
           </div>
         </div>
       ))}
-
-      {/* Mã ngoài M1–M6 (J4, RI…): ghi riêng một dòng để tổng M1–M6 + dòng này = tổng bảng. */}
-      <div className="db-stock-other">
-        {t('db.stock.other')}: <b>{formatUsd(panel?.other?.amount ?? 0)}</b>
-        {panel?.other?.lots ? <i>{formatNumber(panel.other.lots)} {t('db.unit.lot')}</i> : null}
-      </div>
 
       <StockTip tip={tip} />
     </section>
