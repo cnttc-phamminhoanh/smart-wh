@@ -172,6 +172,15 @@ export const api = {
     to: params?.to || undefined,
     lang: params?.lang || undefined,
   })}`,
+  kpiExportUrl: (params) => `/api/dashboard/kpi/export${toQuery({
+    kind: params?.kind || 'stock',
+    q: params?.q || undefined,
+    group: params?.group || undefined,
+    bucket: params?.bucket || undefined,
+    mat: params?.mat || undefined,
+    year: params?.year || undefined,
+    lang: params?.lang || undefined,
+  })}`,
   dashboardDetail: (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}, signal) => {
     const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize) });
     if (q) params.set('q', q);

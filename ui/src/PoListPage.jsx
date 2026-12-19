@@ -301,7 +301,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     setReloadToken((value) => value + 1);
     const first = result?.locs?.[0];
     if (result?.deferred && first) {
-      setFocus({ loc: first, n: Date.now() });
+      setFocus({ loc: first, locs: result.locs ?? [first], n: Date.now() });
       setView('wh');
     }
   };

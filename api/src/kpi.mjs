@@ -441,8 +441,8 @@ const loadFailPanel = async () => {
 /** Bảng lô lỗi giữ 5 phút trong bộ nhớ, bấm mở/đóng liên tục không phải chờ máy chủ. */
 export const getFailPanel = () => getList('fail-panel', loadFailPanel);
 
-const loadStockLots = async () => {
-  const rows = await getAllStockRows();
+const loadStockLots = async (timeoutMs) => {
+  const rows = await getAllStockRows({ timeoutMs });
   return rows.map((row) => ({
     style: row.style,
     matLot: row.matLot,
@@ -465,15 +465,19 @@ const loadStockLots = async () => {
  * Bảng chi tiết của một thẻ KPI.
  * Trả về cùng bộ khoá với cột mà giao diện khai báo cho từng loại thẻ.
  */
-export const getKpiDetail = async ({
-  kind = 'stock', q = '', page = 1, pageSize = 50, group = '', bucket = '', mat = '', year = '',
+/**
+ * Gom dữ liệu của một thẻ KPI thành danh sách dòng ĐÃ LỌC (chưa phân trang) + biểu đồ.
+ * Bảng chi tiết và file Excel cùng dùng hàm này nên số liệu luôn khớp nhau.
+ */
+const resolveKpi = async ({
+  kind = 'stock', q = '', group = '', bucket = '', mat = '', year = '', stockTimeoutMs,
 } = {}) => {
   const wanted = KPI_KINDS.includes(kind) ? kind : 'stock';
   let rows = [];
   let panel = null;
 
   if (wanted === 'stock' || wanted === 'aged') {
-    rows = await loadStockLots();
+    rows = await loadStockLots(stockTimeoutMs);
     /* Biểu đồ luôn tính trên toàn bộ lô tồn kho, không phụ thuộc ô tìm kiếm / ô đang bấm,
        để các cột không nhảy khi người dùng chọn qua lại. */
     if (wanted === 'stock') panel = stockPanelOf(rows);
@@ -523,12 +527,6 @@ export const getKpiDetail = async ({
     });
   }
 
-  const size = Math.min(Math.max(Number(pageSize) || 50, 10), 200);
-  const total = filtered.length;
-  const pages = Math.max(1, Math.ceil(total / size));
-  const current = Math.min(Math.max(Number(page) || 1, 1), pages);
-  const offset = (current - 1) * size;
-
   /* Tồn kho: lấy tổng từ chính các ô của biểu đồ đang được lọc, để số ở dòng tổng của bảng
      đúng bằng số trên ô / đầu cột người dùng vừa bấm (không lệch 1 xu do làm tròn). */
   let totalAmount = 0;
@@ -548,16 +546,35 @@ export const getKpiDetail = async ({
     totalAmount = round2(filtered.reduce((sum, row) => sum + (row.usd ?? 0), 0));
   }
 
+  return { wanted, filtered, panel, totalAmount };
+};
+
+/* Bỏ 2 khoá chỉ dùng để tính toán nội bộ khỏi dữ liệu gửi ra giao diện. */
+const stripRow = (row) => {
+  const copy = { ...row };
+  delete copy.amountRaw;
+  delete copy.aged;
+  return copy;
+};
+
+/** Bảng chi tiết của một thẻ KPI, cắt theo trang cho nhẹ đường truyền. */
+export const getKpiDetail = async ({
+  kind = 'stock', q = '', page = 1, pageSize = 50, group = '', bucket = '', mat = '', year = '',
+} = {}) => {
+  const {
+    wanted, filtered, panel, totalAmount,
+  } = await resolveKpi({
+    kind, q, group, bucket, mat, year,
+  });
+
+  const size = Math.min(Math.max(Number(pageSize) || 50, 10), 200);
+  const total = filtered.length;
+  const pages = Math.max(1, Math.ceil(total / size));
+  const current = Math.min(Math.max(Number(page) || 1, 1), pages);
+  const offset = (current - 1) * size;
+
   const pageRows = filtered.slice(offset, offset + size);
   if (wanted === 'early' || wanted === 'incoming') await fillNames(pageRows);
-
-  /* Bỏ 2 khoá chỉ dùng để tính toán nội bộ khỏi dữ liệu gửi ra giao diện. */
-  const stripRow = (row) => {
-    const copy = { ...row };
-    delete copy.amountRaw;
-    delete copy.aged;
-    return copy;
-  };
 
   return {
     kind: wanted,
@@ -568,4 +585,24 @@ export const getKpiDetail = async ({
     panel,
     rows: pageRows.map(stripRow),
   };
+};
+
+/**
+ * Toàn bộ dòng của một thẻ KPI, không phân trang — dùng cho nút xuất Excel
+ * để file tải về đúng những dòng đang xem (cùng bộ lọc với bảng trên màn hình).
+ */
+export const getKpiExportRows = async ({
+  kind = 'stock', q = '', group = '', bucket = '', mat = '', year = '',
+} = {}) => {
+  const {
+    wanted, filtered, totalAmount,
+  } = await resolveKpi({
+    /* Xuất file thì người dùng đang chờ file tải về, nên cho chờ máy chủ tồn kho lâu hơn
+       hẳn mức 8 giây dùng cho bảng chi tiết trên màn hình. */
+    kind, q, group, bucket, mat, year, stockTimeoutMs: 60000,
+  });
+  if (wanted === 'early' || wanted === 'incoming') await fillNames(filtered);
+  /* Giữ nguyên số tiền chưa làm tròn (amountRaw) để cột tiền trong file Excel
+     cộng lại đúng bằng dòng "Tổng" ở cuối, không lệch vài đồng do làm tròn từng dòng. */
+  return { kind: wanted, totalAmount, rows: filtered };
 };

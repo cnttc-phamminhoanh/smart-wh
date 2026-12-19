@@ -34,7 +34,7 @@ const squashText = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-
  * React không phải tạo lại hàng nghìn nút ô — đây là chỗ gây giật trước đây.
  */
 const RackBody = memo(function RackBody({
-  rack, own, rtl, mirror, slots, fill, matchedLocs, openLoc, onPick, lang,
+  rack, own, rtl, mirror, slots, fill, matchedLocs, openLoc, flashLocs, onPick, lang,
 }) {
   const { t } = useI18n();
   const layers = useMemo(
@@ -44,6 +44,8 @@ const RackBody = memo(function RackBody({
   const perLayer = useMemo(() => layers.reduce((max, layer) => (
     Math.max(max, own.filter((cell) => cell.layer === layer).length)
   ), 1), [layers, own]);
+  /* Ô vừa xếp xong trên trang kho — khoanh sáng cho dễ nhìn ra. */
+  const flashSet = useMemo(() => new Set(flashLocs ?? []), [flashLocs]);
   return (
     <>
       {layers.map((layer) => (
@@ -67,6 +69,7 @@ const RackBody = memo(function RackBody({
                   data-hit={matchedLocs.has(cell.loc)}
                   data-loc={cell.loc}
                   data-open={cell.loc === openLoc}
+                  data-flash={flashSet.has(cell.loc)}
                   data-fill={pct > 0}
                   data-level={fillLevel(pct)}
                   title={pct > 0 ? `${cell.loc} · ${pct}%` : cell.loc}
@@ -96,6 +99,7 @@ const RackBody = memo(function RackBody({
   && a.fill === b.fill
   && a.matchedLocs === b.matchedLocs
   && a.openLoc === b.openLoc
+  && a.flashLocs === b.flashLocs
   && a.lang === b.lang
 ));
 
@@ -120,6 +124,11 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
   const [wh, setWh] = useState('F3');
   const [query, setQuery] = useState('');
   const [openLoc, setOpenLoc] = useState('');
+  /**
+   * Ô vừa được xếp hàng xong, khoanh sáng vài giây để người dùng nhìn ra chỗ vừa xếp.
+   * Không mở ngăn kéo của ô đó — bảng đặt % đã có riêng ở bước 2 của hộp thoại xếp kệ.
+   */
+  const [flashLocs, setFlashLocs] = useState([]);
   const [busy, setBusy] = useState(false);
   const [tick, setTick] = useState(0);
   const [openRacks, setOpenRacks] = useState(() => new Set());
@@ -240,11 +249,22 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
     handledFocus.current = token;
     const cell = (data.layout?.map?.cells ?? []).find((item) => item.loc === focus.loc);
     if (cell) setOpenRacks((current) => new Set([...current, cell.rack]));
-    setOpenLoc(focus.loc);
+    /* Chỉ khoanh sáng ô, KHÔNG mở ngăn kéo: người dùng vừa bấm "Để sau" ở hộp thoại xếp kệ,
+       mà ngăn kéo cũng là bảng đặt % đầy — mở ra nữa thành hai popup liền nhau. */
+    setOpenLoc('');
+    setFlashLocs((focus.locs ?? [focus.loc]).filter(Boolean));
     requestAnimationFrame(() => {
       if (cell) document.getElementById(`wp-rack-${cell.rack}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
     });
   }, [focus, data, wh]);
+
+  /* Các ô vừa xếp chỉ khoanh sáng một lúc rồi trả lại màu bình thường. */
+  useEffect(() => {
+    if (!flashLocs.length) return undefined;
+    const timer = setTimeout(() => setFlashLocs([]), 6000);
+    return () => clearTimeout(timer);
+  }, [flashLocs]);
+
 
   const slots = useMemo(() => data?.slots ?? {}, [data]);
   const fill = useMemo(() => data?.fill ?? {}, [data]);
@@ -562,6 +582,7 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
                 fill={fill}
                 matchedLocs={matchedLocs}
                 openLoc={openLoc}
+                flashLocs={flashLocs}
                 onPick={pickSlot}
                 lang={lang}
               />

@@ -8,6 +8,7 @@ import {
 import { listNotices, markNoticesRead, sendInboundRequest } from './notices.mjs';
 import { getPoDetail, getPoList, searchGoodsTypes } from './po-service.mjs';
 import { buildFailWorkbook } from './fail-export.mjs';
+import { buildKpiWorkbook } from './kpi-export.mjs';
 import { buildPoWorkbook } from './po-export.mjs';
 import {
   MIN_PASSWORD_LENGTH,
@@ -657,6 +658,34 @@ apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {
       mat: req.query.mat ?? '',
       year: req.query.year ?? '',
     }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+/*
+ * Xuất Excel bảng chi tiết "tổng giá trị tồn kho" / "giá trị lô hàng giao sớm"
+ * đúng bộ lọc đang xem (mã M, mức, năm, ô tìm kiếm).
+ */
+apiRouter.get('/dashboard/kpi/export', async (req, res, next) => {
+  if (!sqlData()) {
+    res.status(503).json({ error: { code: 'DB_OFF', message: 'Chưa cấu hình dữ liệu ERP.' } });
+    return;
+  }
+  try {
+    const { buffer, fileName } = await buildKpiWorkbook({
+      kind: req.query.kind ?? 'stock',
+      q: req.query.q ?? '',
+      group: req.query.group ?? '',
+      bucket: req.query.bucket ?? '',
+      mat: req.query.mat ?? '',
+      year: req.query.year ?? '',
+      lang: req.query.lang ?? 'vi',
+    });
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Content-Length', buffer.length);
+    res.end(buffer);
   } catch (err) {
     next(err);
   }

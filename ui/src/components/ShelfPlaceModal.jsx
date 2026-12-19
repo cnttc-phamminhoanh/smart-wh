@@ -369,13 +369,30 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
     return bag;
   }, [cells]);
 
-  /* Ô trống = chưa có hàng VÀ chưa bị đánh dấu kín 100%. */
-  const freeCount = useMemo(
-    () => cells.reduce((total, cell) => (
-      (slots[cell.loc]?.length ?? 0) || Number(fillMap[cell.loc] ?? 0) >= 100 ? total : total + 1
-    ), 0),
-    [cells, slots, fillMap],
+  /**
+   * Số ô còn xếp được = mọi ô chưa kín 100%, kể cả ô đang có hàng dở.
+   * Hệ thống ưu tiên dồn hàng vào ô đã có đúng mã NPL này, nên "còn bao nhiêu ô"
+   * phải tính cả các ô đó, không chỉ ô trống hoàn toàn.
+   */
+  const openCount = useMemo(
+    () => cells.reduce((total, cell) => (Number(fillMap[cell.loc] ?? 0) >= 100 ? total : total + 1), 0),
+    [cells, fillMap],
   );
+
+  /** Mã NPL đang xếp — để nhận ra ô nào đã có sẵn đúng mã đó. */
+  const myMats = useMemo(
+    () => new Set(items.map((row) => String(row.mat_no ?? '').trim()).filter(Boolean)),
+    [items],
+  );
+
+  /** Ô đang có hàng và trong đó có đúng mã NPL đang xếp (ô "cùng mã"). */
+  const sameMatCells = useMemo(() => {
+    const bag = new Set();
+    Object.entries(slots).forEach(([loc, list]) => {
+      if (list.some((entry) => myMats.has(String(entry.mat_no ?? '').trim()))) bag.add(loc);
+    });
+    return bag;
+  }, [slots, myMats]);
 
   /** Để tra vị trí ô trên sơ đồ (hàng r, cột c) khi cần sắp thứ tự ô. */
   const cellAt = useMemo(() => {
@@ -423,7 +440,13 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
     return score;
   }, [byRack, slots, items]);
 
-  /** Gợi ý n ô trống: ưu tiên dãy kệ người dùng khai báo, rồi đúng khu, dồn ô liền nhau. */
+  /**
+   * Gợi ý n ô: ưu tiên dãy kệ người dùng khai báo, rồi đúng khu.
+   * Thứ tự chọn ô:
+   *  1. Ô còn chỗ và ĐÃ CÓ ĐÚNG MÃ NPL này — dồn hàng mới vào chỗ hàng cũ cho dễ tìm;
+   *  2. Ô còn trống hoàn toàn.
+   * Ô kín 100% và ô đang chứa mã NPL khác thì không gợi ý.
+   */
   const suggest = (n, exclude) => {
     if (!cells.length || n <= 0) return [];
     const ordered = [];
@@ -440,17 +463,22 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
     racks.forEach(push);
 
     const out = [];
-    for (const rack of ordered) {
-      const own = byRack.get(rack.code) ?? [];
-      for (const cell of own) {
-        if ((slots[cell.loc] ?? []).length) continue;
-        /* Ô đã đánh dấu kín 100% thì không gợi ý nữa, dù trên ô chưa có dòng PO nào. */
-        if (pctOf(cell.loc) >= 100) continue;
-        if (exclude && exclude.has(cell.loc)) continue;
-        out.push(cell.loc);
-        if (out.length >= n) return sortPicked(out);
+    /* Lượt 1 = ô cùng mã, lượt 2 = ô trống; vẫn đi theo thứ tự dãy kệ ở trên. */
+    const take = (accept) => {
+      for (const rack of ordered) {
+        for (const cell of byRack.get(rack.code) ?? []) {
+          if (out.length >= n) return true;
+          if (pctOf(cell.loc) >= 100) continue;
+          if (exclude && exclude.has(cell.loc)) continue;
+          if (out.includes(cell.loc)) continue;
+          if (!accept(cell)) continue;
+          out.push(cell.loc);
+        }
       }
-    }
+      return false;
+    };
+    take((cell) => sameMatCells.has(cell.loc));
+    take((cell) => !(slots[cell.loc] ?? []).length);
     return sortPicked(out);
   };
 
@@ -463,7 +491,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
   useEffect(() => {
     if (ready || !boot || !fresh || !cells.length) return;
     if (touched) return;
-    const first = Math.max(1, Math.min(need, freeCount || need));
+    const first = Math.max(1, Math.min(need, openCount || need));
     const list = suggest(first);
     setPicked(list);
     setNeed(first);
@@ -501,7 +529,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
    * - giảm: bỏ những ô cuối, ưu tiên bỏ ô không gán cho PO nào.
    */
   const changeNeed = (value) => {
-    const total = Math.max(0, Math.min(value, freeCount || value));
+    const total = Math.max(0, Math.min(value, openCount || value));
     const current = picked;
     if (total === current.length) {
       setNeed(total);
@@ -1081,7 +1109,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
                 <Minus size={13} />
               </button>
               <b>{need}</b>
-              <button type="button" onClick={() => changeNeed(need + 1)} disabled={need >= freeCount} aria-label="+">
+              <button type="button" onClick={() => changeNeed(need + 1)} disabled={need >= openCount} aria-label="+">
                 <Plus size={13} />
               </button>
             </div>
@@ -1102,7 +1130,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
               <Sparkles size={13} />
               {t('wh.suggestAgain')}
             </button>
-            <span className="pk-free">{t('wh.freeLeft', { n: formatNumber(freeCount) })}</span>
+            <span className="pk-free">{t('wh.freeLeft', { n: formatNumber(openCount) })}</span>
           </div>
         </div>
 
