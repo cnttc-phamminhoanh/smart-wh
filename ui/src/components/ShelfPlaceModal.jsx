@@ -331,10 +331,12 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
   const pctOf = (loc) => Number(fillMap[loc] ?? 0) || 0;
   /**
    * Ô đã có hàng vẫn xếp thêm được, miễn là còn chỗ (mức đầy < 100%).
-   * Chỉ ô kín 100% mới bị khoá — kể cả ô chưa có dòng PO nào
-   * (trước đây phải có hàng mới khoá, nên ô đặt 100% lúc còn trống vẫn xếp được).
+   * Chỉ ô kín 100% MỚI bị khoá, và chỉ khi ô đó thật sự đang có hàng:
+   * dấu % còn sót ở một ô trống (dữ liệu cũ) không được phép làm mờ ô —
+   * đó chính là lỗi "ô trống mà bị khoá, gợi ý nhảy sang ô khác".
    */
-  const isFull = (loc) => pctOf(loc) >= 100;
+  const hasGoods = (loc) => (slots[loc] ?? []).length > 0;
+  const isFull = (loc) => pctOf(loc) >= 100 && hasGoods(loc);
   /* Bản SQL chưa chạy script 14 thì chưa lưu được ngày lên kệ — khoá ô chọn ngày lại. */
   const dateReady = data?.dateReady !== false;
   const map = data?.layout?.map ?? null;
@@ -375,8 +377,9 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
    * phải tính cả các ô đó, không chỉ ô trống hoàn toàn.
    */
   const openCount = useMemo(
-    () => cells.reduce((total, cell) => (Number(fillMap[cell.loc] ?? 0) >= 100 ? total : total + 1), 0),
-    [cells, fillMap],
+    () => cells.reduce((total, cell) => ((Number(fillMap[cell.loc] ?? 0) >= 100
+      && (slots[cell.loc] ?? []).length > 0) ? total : total + 1), 0),
+    [cells, fillMap, slots],
   );
 
   /** Mã NPL đang xếp — để nhận ra ô nào đã có sẵn đúng mã đó. */
@@ -468,7 +471,7 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
       for (const rack of ordered) {
         for (const cell of byRack.get(rack.code) ?? []) {
           if (out.length >= n) return true;
-          if (pctOf(cell.loc) >= 100) continue;
+          if (pctOf(cell.loc) >= 100 && (slots[cell.loc] ?? []).length > 0) continue;
           if (exclude && exclude.has(cell.loc)) continue;
           if (out.includes(cell.loc)) continue;
           if (!accept(cell)) continue;

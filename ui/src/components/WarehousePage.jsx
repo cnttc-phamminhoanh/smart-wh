@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowRightLeft, ChevronDown, ClipboardCheck, Expand, RefreshCw, Search, Shrink, Trash2, X,
+  ArrowRightLeft, Boxes, ChevronDown, ClipboardCheck, Expand, RefreshCw, Search, Shrink, Trash2, X,
 } from 'lucide-react';
 
 import { api } from '../api.js';
@@ -9,6 +9,7 @@ import { useI18n } from '../lib/i18n.jsx';
 import useAutoRefresh from '../lib/useAutoRefresh.js';
 import { formatDate, formatNumber } from '../lib/format.js';
 import RequestInboundModal from './RequestInboundModal.jsx';
+import SettingsModal from './SettingsModal.jsx';
 import ShelfMoveModal from './ShelfMoveModal.jsx';
 import {
   colorHex, colorKeys, colorLabel, materialsText, WAREHOUSES, warehouseLabel, warehouseOfLoc,
@@ -28,6 +29,20 @@ const fillLevel = (pct) => {
 
 /** Bỏ dấu cách / gạch nối: gõ "a5313" hay "a5 3 13" vẫn ra "GIF3-A5-3-13". */
 const squashText = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** So hai bảng "ô → danh sách PO" nhưng chỉ trên các ô của dãy đang xét. */
+const sameOwnSlots = (own, a, b) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return own.every((cell) => a[cell.loc] === b[cell.loc]);
+};
+
+/** Như trên, cho bảng "ô → % đầy" (0 và không có đều tính là 0). */
+const sameOwnFill = (own, a, b) => {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return own.every((cell) => (a[cell.loc] ?? 0) === (b[cell.loc] ?? 0));
+};
 
 /**
  * Thân một kệ: tách riêng và memo hoá để khi mở/đóng kệ (hoặc mở tất cả)
@@ -95,8 +110,10 @@ const RackBody = memo(function RackBody({
   && a.own === b.own
   && a.rtl === b.rtl
   && a.mirror === b.mirror
-  && a.slots === b.slots
-  && a.fill === b.fill
+  /* So từng ô của dãy này thôi: lưu % đầy hay bỏ một PO chỉ làm đúng dãy đó vẽ lại,
+     không kéo cả sơ đồ nghìn ô vẽ lại (nguyên nhân popup bị giật). */
+  && sameOwnSlots(a.own, a.slots, b.slots)
+  && sameOwnFill(a.own, a.fill, b.fill)
   && a.matchedLocs === b.matchedLocs
   && a.openLoc === b.openLoc
   && a.flashLocs === b.flashLocs
@@ -104,6 +121,259 @@ const RackBody = memo(function RackBody({
 ));
 
 const EMPTY_CELLS = [];
+
+/**
+ * Hộp "ô kệ" tách riêng khỏi trang kho: kéo thanh % đầy chỉ vẽ lại đúng hộp này,
+ * không phải vẽ lại cả sơ đồ nghìn ô (mỗi bước kéo trước đây tốn ~70ms → thấy giật).
+ */
+const SlotDrawer = memo(function SlotDrawer({
+  loc, cell, items, wh, filled, busy, inboundOk, today,
+  onClose, onRemove, onMove, onSave, onRequestInbound,
+}) {
+  const { t } = useI18n();
+  const [draft, setDraft] = useState(filled);
+  /** PO đang chờ xác nhận xoá (bấm thùng rác lần đầu chỉ hỏi lại). */
+  const [armed, setArmed] = useState('');
+  const saveTimer = useRef(0);
+  const armTimer = useRef(0);
+
+  useEffect(() => setDraft(filled), [filled]);
+  useEffect(() => () => {
+    clearTimeout(saveTimer.current);
+    clearTimeout(armTimer.current);
+  }, []);
+
+  const allInspected = items.length > 0 && items.every((entry) => entry.inspect_state === 'done');
+  const notInspected = items.filter((entry) => entry.inspect_state !== 'done').length;
+
+  /** Đổi % đầy: hiện ngay, chỉ ghi database sau khi ngừng kéo 0,4 giây. */
+  const changeFill = (pct) => {
+    const value = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
+    setDraft(value);
+    clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => onSave(loc, value), 400);
+  };
+
+  /** Lên đạn nút xoá: 4 giây không bấm lại thì tự tắt. */
+  const armRemove = (key) => {
+    clearTimeout(armTimer.current);
+    setArmed(key);
+    armTimer.current = setTimeout(() => setArmed(''), 4000);
+  };
+
+  const level = draft ? fillLevel(draft) : 'none';
+
+  return (
+    <aside className="wh-drawer whd" role="dialog" aria-modal="true" aria-label={loc}>
+      <header className="whd-head">
+        <div className="whd-head-main">
+          {/* Tên ô đọc đúng như trên sơ đồ kho, dưới là một dòng nhỏ giải thích */}
+          <div className="whd-name-row">
+            <code className="whd-code" key={loc}>{loc}</code>
+            <span className="whd-tag">{items.length} PO</span>
+            {items.length > 0 && (
+              <span className="whd-tag is-fill" data-level={level}>
+                {draft}% {t('wh.fillShort')}
+              </span>
+            )}
+          </div>
+          <span className="whd-sub">
+            {t('wh.kWh')} {wh}
+            <i>·</i>
+            {t('wh.kRack')} {cell?.rack ?? '—'}
+            <i>·</i>
+            {t('wh.kLayer')} {cell?.layer ?? '—'}
+            <i>·</i>
+            {t('wh.kSlot')} {cell?.slot ?? '—'}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="whd-tool"
+          onClick={onClose}
+          aria-label={t('wh.close')}
+          title={t('wh.close')}
+        >
+          <X size={15} />
+        </button>
+      </header>
+
+      <div className="whd-body">
+        {/* Mức đầy: chỉ ô đang có hàng mới cần đo. Kéo là lưu luôn. */}
+        {items.length > 0 && (
+          <div className="whd-fill" data-level={level}>
+            <div className="whd-fill-head">
+              <span>{t('wh.fillTitle')}</span>
+              <b>{draft}%</b>
+            </div>
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              value={draft}
+              style={{ '--pct': `${draft}%` }}
+              aria-label={t('wh.fillTitle')}
+              onChange={(event) => changeFill(event.target.value)}
+            />
+            <div className="whd-fill-ticks">
+              {[0, 25, 50, 75, 100].map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className="whd-tick"
+                  data-on={draft === value}
+                  onClick={() => changeFill(value)}
+                >
+                  {value}%
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div className="whd-list">
+          {items.length === 0 && (
+            <div className="whd-empty">
+              <span className="whd-empty-ic"><Boxes size={18} /></span>
+              <b>{t('wh.slotEmpty')}</b>
+              <span className="whd-empty-hint">{t('wh.slotEmptyHint')}</span>
+            </div>
+          )}
+          {items.map((entry) => (
+            <div
+              className="whd-item"
+              key={entry.key}
+              style={entry.color && colorHex(entry.color) ? { '--sw': colorHex(entry.color) } : undefined}
+            >
+              <div className="whd-item-top">
+                <span className="whd-po">{entry.po_no}</span>
+                {entry.po_id != null && <span className="whd-id">ID {entry.po_id}</span>}
+                {entry.on && (
+                  <span className="whd-date" data-future={entry.on > today}>{formatDate(entry.on)}</span>
+                )}
+                <span className="whd-actions">
+                  {/* Chuyển PO sang ô kệ khác — hiện chỉ mở giao diện chọn ô đích. */}
+                  <button
+                    type="button"
+                    className="whd-icon"
+                    onClick={() => onMove(entry)}
+                    disabled={busy}
+                    title={t('wh.moveBtn')}
+                    aria-label={t('wh.moveBtn')}
+                  >
+                    <ArrowRightLeft size={13} />
+                  </button>
+                  {/* Bỏ PO khỏi kệ: bấm lần đầu chỉ "lên đạn", bấm lần nữa mới xoá
+                      để tránh bấm nhầm sang ô bên cạnh. */}
+                  <button
+                    type="button"
+                    className="whd-icon is-danger"
+                    data-armed={armed === entry.key}
+                    onClick={() => {
+                      if (armed === entry.key) {
+                        clearTimeout(armTimer.current);
+                        setArmed('');
+                        onRemove(entry.key);
+                      } else {
+                        armRemove(entry.key);
+                      }
+                    }}
+                    disabled={busy}
+                    title={armed === entry.key ? t('wh.removeConfirmHint') : t('wh.removeOne')}
+                    aria-label={t('wh.removeOne')}
+                  >
+                    {armed === entry.key
+                      ? <span className="whd-armed">{t('wh.removeConfirm')}</span>
+                      : <Trash2 size={13} />}
+                  </button>
+                </span>
+              </div>
+
+              <div className="whd-mat">
+                <span className="whd-matno">{entry.mat_no}</span>
+                <span className="whd-matname" title={entry.mat_name}>{entry.mat_name}</span>
+              </div>
+
+              {/* Hàng 1: số lượng đặt · số lượng trên ô · trạng thái kiểm của PO */}
+              <div className="whd-chips">
+                {entry.po_qty != null && (
+                  <span className="whd-chip">
+                    <em>{t('wh.poQty')}</em>
+                    {formatNumber(entry.po_qty)} {entry.po_unit || entry.unit}
+                  </span>
+                )}
+                {entry.qty != null && (
+                  <span className="whd-chip is-slot">
+                    <em>{t('wh.qtyInSlot')}</em>
+                    {formatNumber(entry.qty)} {entry.unit}
+                  </span>
+                )}
+                {entry.inspect_state && (
+                  <span
+                    className="wh-inspect"
+                    data-state={entry.inspect_state}
+                    title={t(`inspect.${entry.inspect_state}Hint`)}
+                  >
+                    {t(`inspect.${entry.inspect_state}`)}
+                    {entry.inspect_at && (
+                      <i className="wh-inspect-date">{formatDate(String(entry.inspect_at).slice(0, 10))}</i>
+                    )}
+                  </span>
+                )}
+              </div>
+
+              {/* Hàng 2: quy cách đóng gói + màu + ghi chú + số lô — tách khỏi số lượng cho dễ đọc */}
+              {(entry.rolls != null || entry.boxes != null || colorLabel(entry.color, t)
+                || entry.note || entry.lot) && (
+                <div className="whd-chips is-meta">
+                  {entry.rolls != null && (
+                    <span className="whd-chip is-note">{t('wh.unitRollShort')} {formatNumber(entry.rolls)}</span>
+                  )}
+                  {entry.boxes != null && (
+                    <span className="whd-chip is-note">{t('wh.unitBoxShort')} {formatNumber(entry.boxes)}</span>
+                  )}
+                  {colorLabel(entry.color, t) && (
+                    <span className="whd-chip is-note">
+                      {colorKeys(entry.color).map((key) => (
+                        <i key={key} className="whd-dot" style={{ background: colorHex(key) || '#e6dcf4' }} />
+                      ))}
+                      {colorLabel(entry.color, t)}
+                    </span>
+                  )}
+                  {entry.note && <span className="whd-chip is-note is-long">{entry.note}</span>}
+                  {entry.lot && <span className="whd-chip is-note">lô {entry.lot}</span>}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Gửi yêu cầu nhập kho chính thức cho đúng các PO đang nằm trong ô này.
+          Chỉ bấm được khi tất cả PO trong ô đã hoàn thành kiểm bên ERP. */}
+      {items.length > 0 && (
+        <footer className="whd-foot">
+          <span className="whd-foot-hint">
+            {inboundOk || (!allInspected
+              ? t('inbound.bySlot', { n: notInspected })
+              : t('inbound.sub'))}
+          </span>
+          <button
+            type="button"
+            className="whd-btn is-primary"
+            onClick={() => onRequestInbound(items.map((entry) => ({ ...entry, loc })))}
+            disabled={!allInspected}
+            title={allInspected ? t('inbound.sub') : t('inbound.blocked')}
+          >
+            <ClipboardCheck size={13} />
+            {t('inbound.title')}
+          </button>
+        </footer>
+      )}
+    </aside>
+  );
+});
 
 /**
  * Trang kho F3 — bản "card" vẽ theo đúng sơ đồ ngoài kho: hai làn kệ đối diện nhau,
@@ -134,15 +404,17 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
   const [openRacks, setOpenRacks] = useState(() => new Set());
   /** Khu đang lọc ('' = xem tất cả). Bấm lại vào chip để bỏ lọc. */
   const [zoneFilter, setZoneFilter] = useState('');
-  /** Mức đầy đang sửa trong ngăn kéo (null = chưa mở ô nào). */
-  const [fillDraft, setFillDraft] = useState(null);
   /** Đang mở hộp gửi yêu cầu nhập kho chính thức cho các PO trong ô kệ. */
   const [inboundItems, setInboundItems] = useState(null);
   /** Thông báo ngắn sau khi gửi yêu cầu thành công. */
   const [inboundOk, setInboundOk] = useState('');
-  /** PO đang mở hộp thoại "Chuyển ô kệ" (null = đóng). */
-  const [moveEntry, setMoveEntry] = useState(null);
-  const fillTimer = useRef(null);
+  /**
+   * PO đang dời sang ô khác: `{ entry, from }` (null = đóng).
+   * Chọn ô đích trong hộp thoại riêng, giống cách "Lên kệ" chọn ô.
+   */
+  const [movePick, setMovePick] = useState(null);
+  /** Mở hộp Cài đặt → Dãy kệ (khi hộp thoại chuyển ô báo chưa chọn dãy nào). */
+  const [rackSettings, setRackSettings] = useState(false);
   const planRef = useRef(null);
   /** Sơ đồ kho nào đã tải rồi — đổi tab F3/F10 qua lại thì hiện ngay, không phải chờ. */
   const cacheRef = useRef(new Map());
@@ -268,14 +540,11 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
 
   const slots = useMemo(() => data?.slots ?? {}, [data]);
   const fill = useMemo(() => data?.fill ?? {}, [data]);
+  /* Sơ đồ trong tab này vẫn vẽ đủ mọi dãy của kho. Việc chỉ hiện dãy mình quản lý
+     chỉ áp dụng bên trong hộp thoại "Chuyển ô kệ" (ShelfMoveModal). */
   const map = useMemo(() => data?.layout?.map ?? null, [data]);
   const cells = useMemo(() => map?.cells ?? [], [map]);
   const zones = useMemo(() => data?.layout?.zones ?? [], [data]);
-
-  /** Mở ô nào thì nạp lại mức đầy của ô đó vào thanh trượt. */
-  useEffect(() => {
-    setFillDraft(openLoc ? (fill[openLoc] ?? 0) : null);
-  }, [openLoc, fill]);
 
   /** Ô của từng dãy, xếp sẵn theo tầng rồi theo số ô. */
   const byRack = useMemo(() => {
@@ -462,10 +731,12 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
     [openLoc, slots],
   );
   const openCell = openLoc ? cellByLoc.get(openLoc) : null;
-  /* Yêu cầu nhập kho chính thức chỉ mở được khi mọi PO trong ô đã hoàn thành kiểm bên ERP. */
-  const openAllInspected = openItems.length > 0
-    && openItems.every((entry) => entry.inspect_state === 'done');
-  const openNotInspected = openItems.filter((entry) => entry.inspect_state !== 'done').length;
+
+  /** Mở hộp gửi yêu cầu nhập kho chính thức cho đúng các PO đang nằm trong ô. */
+  const requestInbound = useCallback((list) => {
+    setInboundOk('');
+    setInboundItems(list);
+  }, []);
 
   const removeOne = async (loc, key) => {
     if (busy) return;
@@ -496,8 +767,40 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
 
   const pickSlot = useCallback((loc) => setOpenLoc(loc), []);
 
-  /** Lưu mức đầy của ô đang mở (chờ 500ms sau lần kéo cuối). */
-  const saveFill = async (loc, pct) => {
+  /** Mở hộp "Chuyển ô kệ" cho một PO; chọn ô đích trong hộp thoại đó. */
+  const openMove = useCallback((entry, fromLoc) => {
+    if (!entry?.key || !fromLoc) return;
+    setMovePick({ entry, from: fromLoc });
+    setOpenLoc('');
+  }, []);
+
+  /** Dời xong: cập nhật sơ đồ, khoanh ô mới rồi mở ngăn kéo ô đó. */
+  const movedDone = useCallback((result, toLoc) => {
+    const fromLoc = result?.from ?? '';
+    setData((current) => {
+      if (!current) return current;
+      const next = { ...current.slots };
+      const nextFill = { ...(current.fill ?? {}) };
+      if (fromLoc) {
+        if ((result?.fromItems ?? []).length) next[fromLoc] = result.fromItems;
+        else {
+          delete next[fromLoc];
+          // Ô cũ trống thì bỏ mức đầy, đừng để một ô không còn hàng mà bị khoá.
+          delete nextFill[fromLoc];
+        }
+      }
+      if ((result?.toItems ?? []).length) next[toLoc] = result.toItems;
+      return { ...current, slots: next, fill: nextFill, stats: result?.warehouse ?? current.stats };
+    });
+    setMovePick(null);
+    setFlashLocs([toLoc]);
+    const cell = cellByLoc.get(toLoc);
+    if (cell) setOpenRacks((current) => new Set([...current, cell.rack]));
+    setOpenLoc(toLoc);
+    onChanged?.();
+  }, [cellByLoc, onChanged]);
+  /** Lưu mức đầy của ô đang mở (hộp thoại tự chờ 0,4s sau lần kéo cuối rồi mới gọi). */
+  const saveFill = useCallback(async (loc, pct) => {
     if (!loc) return;
     try {
       await api.setSlotFill(wh, loc, pct);
@@ -511,17 +814,7 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
     } catch (err) {
       setError(err.message);
     }
-  };
-
-  const changeFill = (pct) => {
-    const value = Math.max(0, Math.min(100, Math.round(Number(pct) || 0)));
-    setFillDraft(value);
-    if (!openLoc) return;
-    clearTimeout(fillTimer.current);
-    fillTimer.current = setTimeout(() => saveFill(openLoc, value), 500);
-  };
-
-  useEffect(() => () => clearTimeout(fillTimer.current), []);
+  }, [wh]);
 
   const renderRack = (rack, showChev = true) => {
     const own = byRack.get(rack.code) ?? EMPTY_CELLS;
@@ -543,6 +836,9 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
     const mirror = wh === 'F3' ? laneRight : rtl;
     const used = own.filter((cell) => (slots[cell.loc]?.length ?? 0) > 0).length;
     const pct = own.length ? Math.round((used / own.length) * 100) : 0;
+    /* Chỉ dãy chứa ô đang mở mới nhận openLoc, các dãy khác nhận '' — nhờ vậy mở/đóng
+       popup không làm cả sơ đồ vẽ lại (mỗi lần vẽ lại nghìn ô là một nhịp giật). */
+    const myOpenLoc = openLoc && own.some((cell) => cell.loc === openLoc) ? openLoc : '';
     return (
       <section
         key={rack.code}
@@ -581,7 +877,7 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
                 slots={slots}
                 fill={fill}
                 matchedLocs={matchedLocs}
-                openLoc={openLoc}
+                openLoc={myOpenLoc}
                 flashLocs={flashLocs}
                 onPick={pickSlot}
                 lang={lang}
@@ -772,9 +1068,9 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
       {/* Thống kê + chú giải màu + nút mở/đóng tất cả + tải lại, gọn trong một hàng */}
       <div className="wp-hint">
         <div className="wh-stats is-inline">
-          <span className="wh-stat"><b>{formatNumber(data?.stats?.slots ?? 0)}</b> {t('wh.statSlots')}</span>
+          <span className="wh-stat"><b>{formatNumber(cells.length)}</b> {t('wh.statSlots')}</span>
           <span className="wh-stat is-used"><b>{formatNumber(usedCount)}</b> {t('wh.statUsed')}</span>
-          <span className="wh-stat is-free"><b>{formatNumber((data?.stats?.slots ?? 0) - usedCount)}</b> {t('wh.statFree')}</span>
+          <span className="wh-stat is-free"><b>{formatNumber(cells.length - usedCount)}</b> {t('wh.statFree')}</span>
         </div>
         <span className="wh-legend">
           <span><i data-kind="free" />{t('wh.free')}</span>
@@ -835,7 +1131,12 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
         </div>
       )}
 
-      <div className="wp-plan" role="region" aria-label={t('wh.pageTitle', { wh })} ref={planRef}>
+      <div
+        className="wp-plan"
+        role="region"
+        aria-label={t('wh.pageTitle', { wh })}
+        ref={planRef}
+      >
         {!map && <div className="wh-empty">{loading ? t('wh.loading') : t('wh.noResult')}</div>}
 
         {map && (
@@ -864,178 +1165,52 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
       {openLoc && (
         <>
           <div className="wh-drawer-backdrop" onClick={() => setOpenLoc('')} />
-          <aside className="wh-drawer wh-drawer-center" role="dialog" aria-modal="true" aria-label={openLoc}>
-            <div className="wh-drawer-head">
-              <div>
-                <span className="wh-drawer-label">{t('wh.locTitle')}</span>
-                {/* key theo ô: đổi ô là nháy lại tên, khớp nhịp với ô sáng trên sơ đồ */}
-                <code key={openLoc}>{openLoc}</code>
-                {openCell && <span className="wh-drawer-sub">{openCell.rack} · {t('wh.layerShort', { n: openCell.layer })}</span>}
-              </div>
-              <button type="button" className="btn-icon" onClick={() => setOpenLoc('')}
-                      aria-label={t('wh.close')} title={t('wh.close')}>
-                <X size={15} />
-              </button>
-            </div>
-
-          {/* Mức độ đầy: chỉ ô đang có hàng mới cần đo. Kéo là lưu luôn. */}
-          {openItems.length > 0 && (
-            <div className="wh-fill" data-level={fillLevel(fillDraft ?? 0)}>
-              <div className="wh-fill-head">
-                <span>{t('wh.fillTitle')}</span>
-                <b>{fillDraft ?? 0}%</b>
-              </div>
-              <input
-                type="range"
-                min="0"
-                max="100"
-                step="5"
-                value={fillDraft ?? 0}
-                aria-label={t('wh.fillTitle')}
-                onChange={(event) => changeFill(event.target.value)}
-              />
-              <div className="wh-fill-ticks">
-                {[0, 25, 50, 75, 100].map((value) => (
-                  <button
-                    key={value}
-                    type="button"
-                    className="wh-fill-tick"
-                    data-on={(fillDraft ?? 0) === value}
-                    onClick={() => changeFill(value)}
-                  >
-                    {value}%
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
-          <div className="wh-drawer-list">
-            {openItems.length === 0 && <div className="wh-empty">{t('wh.slotEmpty')}</div>}
-            {openItems.map((entry) => (
-              <div
-                className="wh-drawer-item"
-                key={entry.key}
-                style={entry.color && colorHex(entry.color) ? { '--sw': colorHex(entry.color) } : undefined}
-              >
-                {/* Dòng 1: số PO + ngày lên kệ + nút bỏ khỏi ô */}
-                <div className="wh-item-head">
-                  <span className="wh-item-po">{entry.po_no}</span>
-                  {entry.po_id != null && (
-                    <span className="wh-item-id">ID {entry.po_id}</span>
-                  )}
-                  {entry.on && (
-                    <span className="wh-item-date" data-future={entry.on > todayIso}>{formatDate(entry.on)}</span>
-                  )}
-                  {/* Chuyển PO sang ô kệ khác — hiện chỉ mở giao diện chọn ô đích. */}
-                  <button
-                    type="button"
-                    className="wh-item-move"
-                    onClick={() => setMoveEntry(entry)}
-                    disabled={busy}
-                    title={t('wh.moveBtn')}
-                    aria-label={t('wh.moveBtn')}
-                  >
-                    <ArrowRightLeft size={13} />
-                  </button>
-                  <button
-                    type="button"
-                    className="wh-item-remove"
-                    onClick={() => removeOne(openLoc, entry.key)}
-                    disabled={busy}
-                    title={t('wh.removeOne')}
-                    aria-label={t('wh.removeOne')}
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-                <div className="wh-item-line">
-                  <span className="wh-item-mat">{entry.mat_no}</span>
-                  <span className="wh-item-name" title={entry.mat_name}>{entry.mat_name}</span>
-                </div>
-                {/* Số lượng đặt · số lượng trong ô · trạng thái kiểm: một hàng cho gọn */}
-                <div className="wh-item-stats">
-                  {entry.po_qty != null && (
-                    <span className="wh-stat">
-                      <em>{t('wh.poQty')}</em>
-                      <b>{formatNumber(entry.po_qty)} {entry.po_unit || entry.unit}</b>
-                    </span>
-                  )}
-                  {entry.qty != null && (
-                    <span className="wh-stat is-slot">
-                      <em>{t('wh.qtyInSlot')}</em>
-                      <b>{formatNumber(entry.qty)} {entry.unit}</b>
-                    </span>
-                  )}
-                  {entry.inspect_state && (
-                    <span className="wh-inspect" data-state={entry.inspect_state}
-                          title={t(`inspect.${entry.inspect_state}Hint`)}>
-                      {t(`inspect.${entry.inspect_state}`)}
-                      {entry.inspect_at && (
-                        <i className="wh-inspect-date">{formatDate(String(entry.inspect_at).slice(0, 10))}</i>
-                      )}
-                    </span>
-                  )}
-                </div>
-                {/* Cuộn / thùng / màu / ghi chú là ghi chú riêng của người dùng, đựng trong khung riêng */}
-                {(entry.rolls != null || entry.boxes != null || entry.note || colorLabel(entry.color, t)) && (
-                  <div className="wh-item-notes">
-                    <span className="wh-item-notes-label">{t('wh.notesShort')}</span>
-                    {entry.rolls != null && (
-                      <span className="wh-note-chip">{t('wh.unitRollShort')}: {formatNumber(entry.rolls)}</span>
-                    )}
-                    {entry.boxes != null && (
-                      <span className="wh-note-chip">{t('wh.unitBoxShort')}: {formatNumber(entry.boxes)}</span>
-                    )}
-                    {colorLabel(entry.color, t) && (
-                      <span className="wh-note-color">
-                        {/* Nhiều màu thì mỗi màu một chấm, đứng trước danh sách tên màu. */}
-                        {colorKeys(entry.color).map((key) => (
-                          <i key={key} style={{ background: colorHex(key) || '#e6dcf4', marginRight: 3 }} />
-                        ))}
-                        {colorLabel(entry.color, t)}
-                      </span>
-                    )}
-                    {entry.note && <span className="wh-note-text">{entry.note}</span>}
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-
-          {/* Gửi yêu cầu nhập kho chính thức cho đúng các PO đang nằm trong ô này.
-              Chỉ bấm được khi tất cả PO trong ô đã hoàn thành kiểm bên ERP. */}
-          {openItems.length > 0 && (
-            <div className="wh-drawer-foot">
-              {inboundOk && <em className="wh-inbound-ok">{inboundOk}</em>}
-              <button
-                type="button"
-                className="btn btn-primary wh-inbound-btn"
-                onClick={() => {
-                  setInboundOk('');
-                  setInboundItems(openItems.map((entry) => ({ ...entry, loc: openLoc })));
-                }}
-                disabled={!openAllInspected}
-                title={openAllInspected ? t('inbound.sub') : t('inbound.blocked')}
-              >
-                <ClipboardCheck size={14} />
-                {t('inbound.title')}
-              </button>
-              {!openAllInspected && (
-                <em className="wh-inbound-hint">{t('inbound.bySlot', { n: openNotInspected })}</em>
-              )}
-            </div>
-          )}
-        </aside>
+          <SlotDrawer
+            key={openLoc}
+            loc={openLoc}
+            cell={openCell}
+            items={openItems}
+            wh={wh}
+            filled={fill[openLoc] ?? 0}
+            busy={busy}
+            inboundOk={inboundOk}
+            today={todayIso}
+            onClose={() => setOpenLoc('')}
+            onRemove={(key) => removeOne(openLoc, key)}
+            onMove={(entry) => openMove(entry, openLoc)}
+            onSave={saveFill}
+            onRequestInbound={requestInbound}
+          />
         </>
       )}
 
-      {moveEntry && (
+      {/* Dời PO sang ô khác: hộp thoại có sơ đồ nhỏ, giống cách "Lên kệ" chọn ô */}
+      {movePick && (
         <ShelfMoveModal
-          entry={moveEntry}
-          fromLoc={openLoc}
-          onClose={() => setMoveEntry(null)}
+          entry={movePick.entry}
+          fromLoc={movePick.from}
+          wh={wh}
+          layout={data}
+          onClose={() => setMovePick(null)}
+          onMoved={movedDone}
+          onConfigureRacks={() => {
+            setMovePick(null);
+            setRackSettings(true);
+          }}
         />
       )}
+
+      {rackSettings && (
+        <SettingsModal
+          tab="racks"
+          groups={[]}
+          racks={[]}
+          onSaveGroups={() => {}}
+          onSaveRacks={() => {}}
+          onClose={() => setRackSettings(false)}
+        />
+      )}
+
 
       {inboundItems && (
         <RequestInboundModal

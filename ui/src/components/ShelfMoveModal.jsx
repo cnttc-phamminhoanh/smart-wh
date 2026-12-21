@@ -1,46 +1,56 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowRightLeft, Search, X } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { ArrowRightLeft, ChevronDown, LayoutGrid, Search, X } from 'lucide-react';
 
 import { api } from '../api.js';
 import { useI18n } from '../lib/i18n.jsx';
-import { formatDate, formatNumber } from '../lib/format.js';
-import { WAREHOUSES, warehouseOfLoc } from '../lib/warehouse.js';
+import { formatNumber } from '../lib/format.js';
+import { warehouseLabel } from '../lib/warehouse.js';
 
-/** "GIF3-D4-2-7" → "D4-2-7": trong hộp thoại chỉ cần phần đọc được. */
+/** "GIF3-A1-1-1" → "A1-1-1": trong hộp thoại chỉ cần phần đọc được. */
 const shortLoc = (loc) => String(loc ?? '').replace(/^GIF(?:3|10)-/, '');
-/** Bỏ dấu cách / gạch nối khi so mã ô: gõ "d427" vẫn ra "D4-2-7". */
-const squash = (value) => String(value ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
-/** Chỉ dựng chừng này dòng một lúc — sơ đồ có cả nghìn ô, dựng hết thì hộp thoại ì. */
-const PAGE = 80;
+/** Bỏ dấu cách / gạch nối để gõ "b1213" vẫn ra "B1-2-13". */
+const squash = (text) => String(text ?? '').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /**
- * Hộp thoại "Chuyển ô kệ" — MỚI CÓ GIAO DIỆN.
- * Người dùng chọn kho, tìm và chọn ô đích; nút "Chuyển" còn khoá để chờ nối với
- * phần xử lý ở máy chủ (bỏ khỏi ô cũ + xếp vào ô mới, giữ nguyên số lượng/ghi chú).
+ * Hộp thoại "Chuyển ô kệ" — chọn ô đích trên sơ đồ thu nhỏ, giống cách "Lên kệ" chọn ô.
+ *
+ * Sơ đồ lấy luôn từ dữ liệu trang kho đã tải (`layout`) nên mở ra là thấy ngay.
+ * Mỗi dãy thu gọn lại được; gõ mã ô vào ô tìm kiếm là sơ đồ tự mở dãy và nhảy tới ô đó.
+ * Máy chủ chỉ đổi ô của dòng PO, nên số lượng / số lô / ghi chú vẫn nguyên.
  */
-export default function ShelfMoveModal({ entry, fromLoc, onClose }) {
-  const { t } = useI18n();
-  const [wh, setWh] = useState(() => warehouseOfLoc(fromLoc) || 'F3');
-  const [data, setData] = useState(null);
+export default function ShelfMoveModal({
+  entry, fromLoc, wh = 'F3', layout = null, onClose, onMoved, onConfigureRacks,
+}) {
+  const { t, lang } = useI18n();
+  const [mine, setMine] = useState(null);
   const [error, setError] = useState('');
+  const [target, setTarget] = useState('');
   const [query, setQuery] = useState('');
-  const [pick, setPick] = useState('');
-  const [limit, setLimit] = useState(PAGE);
+  const [found, setFound] = useState('');
+  const [hoverInfo, setHoverInfo] = useState('');
+  const [busy, setBusy] = useState(false);
+  /* Dãy nào đang mở. Mặc định mở sẵn dãy chứa PO đang chuyển. */
+  const [openRacks, setOpenRacks] = useState(() => {
+    const cell = (layout?.layout?.map?.cells ?? []).find((item) => item.loc === fromLoc);
+    return new Set(cell?.rack ? [cell.rack] : []);
+  });
+  const mapRef = useRef(null);
 
-  /* Đổi kho thì tải sơ đồ kho đó; ô đang chọn và ô tìm kiếm đặt lại từ đầu. */
   useEffect(() => {
+    let alive = true;
     const controller = new AbortController();
-    setData(null);
-    setError('');
-    setPick('');
-    setQuery('');
-    setLimit(PAGE);
-    api.warehouse(wh, controller.signal)
-      .then((result) => setData(result))
+    setMine(null);
+    api.myRacks(wh, controller.signal)
+      .then((result) => {
+        if (alive) setMine(result?.racks ?? []);
+      })
       .catch((err) => {
-        if (err.name !== 'AbortError') setError(err.message);
+        if (alive && err.name !== 'AbortError') setMine([]);
       });
-    return () => controller.abort();
+    return () => {
+      alive = false;
+      controller.abort();
+    };
   }, [wh]);
 
   useEffect(() => {
@@ -51,135 +61,343 @@ export default function ShelfMoveModal({ entry, fromLoc, onClose }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  const cells = useMemo(() => data?.layout?.map?.cells ?? [], [data]);
-  const slots = useMemo(() => data?.slots ?? {}, [data]);
-  const fill = useMemo(() => data?.fill ?? {}, [data]);
+  const slots = useMemo(() => layout?.slots ?? {}, [layout]);
+  const fill = useMemo(() => layout?.fill ?? {}, [layout]);
+  const zones = useMemo(() => layout?.layout?.zones ?? [], [layout]);
+  const allowed = useMemo(() => new Set(mine ?? []), [mine]);
+  const ready = mine !== null;
+  const needConfig = ready && allowed.size === 0;
+  const matNo = entry?.mat_no ?? '';
 
-  /* Ô đích hợp lệ: chưa có PO nào và chưa bị đánh dấu kín 100%. */
-  const freeCells = useMemo(
-    () => cells.filter((cell) => !(slots[cell.loc]?.length) && Number(fill[cell.loc] ?? 0) < 100),
-    [cells, slots, fill],
+  /** Ô nhận được: không phải ô hiện tại và chưa bị đánh dấu đầy 100%. */
+  const isOpenCell = (loc) => loc !== fromLoc && Number(fill[loc] ?? 0) < 100;
+
+  /** Các dãy của tôi, kèm ô đã xếp theo tầng — đúng thứ tự ngoài kho. */
+  const racks = useMemo(() => {
+    const cells = (layout?.layout?.map?.cells ?? []).filter((cell) => allowed.has(cell.rack));
+    const bag = new Map();
+    cells.forEach((cell) => {
+      const list = bag.get(cell.rack);
+      if (list) list.push(cell);
+      else bag.set(cell.rack, [cell]);
+    });
+    const meta = new Map((layout?.layout?.map?.racks ?? []).map((rack) => [rack.code, rack]));
+    return [...bag.entries()]
+      .sort((a, b) => a[0].localeCompare(b[0], undefined, { numeric: true }))
+      .map(([code, list]) => {
+        const rack = meta.get(code) ?? { code, zone: '' };
+        const layers = [...new Set(list.map((cell) => cell.layer))].sort((a, b) => a - b);
+        const used = list.filter((cell) => (slots[cell.loc] ?? []).length).length;
+        return {
+          code,
+          zone: rack.zone,
+          rows: layers.map((layer) => ({
+            layer,
+            cells: list.filter((cell) => cell.layer === layer)
+              .sort((a, b) => (rack.dir === 'rtl' ? b.slot - a.slot : a.slot - b.slot)),
+          })),
+          total: list.length,
+          used,
+        };
+      });
+  }, [layout, allowed, slots]);
+
+  const freeCount = useMemo(
+    () => racks.reduce((sum, rack) => sum + rack.rows.reduce(
+      (n, row) => n + row.cells.filter((cell) => isOpenCell(cell.loc)).length, 0,
+    ), 0),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [racks, fill],
   );
 
-  const list = useMemo(() => {
-    const needle = squash(query);
-    const base = needle
-      ? freeCells.filter((cell) => squash(cell.loc).includes(needle))
-      : freeCells;
-    return base
-      .slice()
-      .sort((a, b) => a.rack.localeCompare(b.rack, undefined, { numeric: true })
-        || (a.layer - b.layer)
-        || (a.slot - b.slot));
-  }, [freeCells, query]);
+  /** Gợi ý: ô cùng mã NPL trước, rồi ô gần ô cũ nhất. */
+  const hints = useMemo(() => {
+    const from = (layout?.layout?.map?.cells ?? []).find((cell) => cell.loc === fromLoc);
+    const pool = racks.flatMap((rack) => rack.rows.flatMap((row) => row.cells
+      .filter((cell) => isOpenCell(cell.loc))
+      .map((cell) => ({ ...cell }))));
+    const distance = (cell) => (
+      (from && cell.rack !== from.rack ? 8 : 0)
+      + Math.abs((cell.layer ?? 0) - (from?.layer ?? 0))
+      + Math.abs((cell.slot ?? 0) - (from?.slot ?? 0)) * 0.5
+    );
+    const nearest = (list, take) => list.slice().sort((a, b) => distance(a) - distance(b)).slice(0, take);
+    const same = pool.filter((cell) => matNo && (slots[cell.loc] ?? []).some((item) => item.mat_no === matNo));
+    const empty = pool.filter((cell) => !(slots[cell.loc] ?? []).length);
+    return [
+      ...nearest(same, 2).map((cell) => ({ loc: cell.loc, kind: 'same' })),
+      ...nearest(empty, 2).map((cell) => ({ loc: cell.loc, kind: 'free' })),
+    ];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [racks, fill, slots, matNo, fromLoc, layout]);
 
-  const shown = list.slice(0, limit);
+  const openRack = (code) => {
+    if (!code) return;
+    setOpenRacks((current) => (current.has(code) ? current : new Set([...current, code])));
+  };
+
+  const toggleRack = (code) => {
+    setOpenRacks((current) => {
+      const next = new Set(current);
+      if (next.has(code)) next.delete(code);
+      else next.add(code);
+      return next;
+    });
+  };
+
+  /** Bấm gợi ý: chọn ô và mở dãy của ô đó (việc cuộn do effect bên dưới lo). */
+  const pick = (loc) => {
+    setError('');
+    setTarget(loc);
+    const cell = (layout?.layout?.map?.cells ?? []).find((item) => item.loc === loc);
+    openRack(cell?.rack);
+  };
+
+  /* Cuộn tới ô vừa chọn / vừa tìm thấy — chạy sau khi dãy đã mở nên ô chắc chắn có trong DOM. */
+  useEffect(() => {
+    const loc = found || target;
+    if (!loc) return;
+    mapRef.current?.querySelector(`[data-loc="${loc}"]`)
+      ?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [found, target, openRacks]);
+
+  /**
+   * Ô tìm kiếm: gõ mã ô (đủ 2 ký tự) là mở đúng dãy và nhảy tới ô khớp đầu tiên.
+   * Không bấm chọn — chỉ đưa tới đúng chỗ để người dùng tự quyết định.
+   */
+  const onSearch = (text) => {
+    setQuery(text);
+    setError('');
+    const needle = squash(text);
+    if (needle.length < 2) {
+      setFound('');
+      return;
+    }
+    let hit = null;
+    racks.some((rack) => {
+      const cell = rack.rows.flatMap((row) => row.cells)
+        .find((item) => squash(item.loc).includes(needle) || squash(shortLoc(item.loc)).includes(needle));
+      if (cell) hit = cell;
+      return Boolean(cell);
+    });
+    if (!hit) {
+      setFound('');
+      return;
+    }
+    setFound(hit.loc);
+    openRack(hit.rack);
+  };
+
+  const submit = async () => {
+    if (!target || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api.moveOnShelf(wh, fromLoc, target, entry.key);
+      onMoved?.(result, target);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const zoneLabel = (code) => {
+    const zone = zones.find((item) => item.code === code);
+    return zone ? warehouseLabel(zone, lang) : '';
+  };
+
+  /* Chữ khi rê chuột: ô nào cũng phải nói rõ vì sao bấm được hay không. */
+  const cellTitle = (cell, pct, full, bag) => {
+    const head = shortLoc(cell.loc);
+    if (cell.loc === fromLoc) return `${head} · ${t('wh.moveFromCell')}`;
+    if (full) return `${head} · ${pct}% · ${t('wh.moveFullCell')}`;
+    if (bag.length) return `${head} · ${pct}% · ${bag.length} PO`;
+    return `${head} · ${t('wh.free')}`;
+  };
+
+  const searchMiss = squash(query).length >= 2 && !found;
 
   return (
     <div className="po-modal-root" role="presentation">
       <div className="po-modal-backdrop" onClick={onClose} />
-      <div className="place-modal mv-modal" role="dialog" aria-modal="true" aria-label={t('wh.moveTitle')}>
-        <div className="group-head">
-          <div>
-            <span className="pk-step-badge">{t('wh.moveBadge')}</span>
+      <div className="place-modal mvm-modal" role="dialog" aria-modal="true" aria-label={t('wh.moveTitle')}>
+        <header className="mvm-head">
+          <div className="mvm-head-main">
             <h2>{t('wh.moveTitle')}</h2>
-            <em className="pk-step-sub">{entry?.po_no} · {entry?.mat_no}</em>
+            <em>
+              {entry?.po_no}
+              {entry?.po_id != null ? ` · ID ${entry.po_id}` : ''}
+              {' · '}
+              {entry?.mat_no}
+              {entry?.qty != null ? ` · ${formatNumber(entry.qty)} ${entry.unit ?? ''}` : ''}
+            </em>
           </div>
-          <div className="pk-whs" role="group" aria-label={t('wh.whPick')} title={t('wh.whPick')}>
-            {WAREHOUSES.map((code) => (
-              <button
-                key={code}
-                type="button"
-                className="pk-wh"
-                data-on={wh === code}
-                aria-pressed={wh === code}
-                onClick={() => setWh(code)}
-              >
-                {t('wh.whName', { wh: code })}
-              </button>
-            ))}
-          </div>
-          <button type="button" className="btn-icon" onClick={onClose} aria-label={t('wh.close')} title={t('wh.close')}>
-            <X size={16} />
+          <button type="button" className="mvm-close" onClick={onClose} aria-label={t('wh.close')} title={t('wh.close')}>
+            <X size={15} />
           </button>
-        </div>
+        </header>
 
-        <div className="mv-body">
-          {/* Ô đang giữ PO này + thông tin hàng, để không chuyển nhầm mã. */}
-          <div className="mv-from">
-            <span className="mv-label">{t('wh.moveFrom')}</span>
-            <code title={fromLoc}>{shortLoc(fromLoc)}</code>
-            <span className="mv-mat">{entry?.mat_name}</span>
-            {entry?.on && <span className="mv-on">{formatDate(entry.on)}</span>}
-            {entry?.qty != null && (
-              <span className="mv-qty">{formatNumber(entry.qty)} {entry.unit}</span>
-            )}
+        {needConfig && (
+          <div className="mvm-need">
+            <div className="pk-need-racks">
+              <b>{t('wh.needRacksTitle')}</b>
+              <span>{t('wh.needRacksSub')}</span>
+              <button type="button" className="btn btn-primary" onClick={onConfigureRacks}>
+                <LayoutGrid size={14} />
+                {t('wh.needRacksOpen')}
+              </button>
+            </div>
           </div>
+        )}
 
-          <div className="mv-pick-head">
-            <span className="mv-label">{t('wh.moveTo')}</span>
-            <span className="mv-free">{t('wh.moveFree', { n: formatNumber(freeCells.length) })}</span>
-            {pick && <code className="mv-picked" data-on="true">{shortLoc(pick)}</code>}
-          </div>
+        {!needConfig && (
+          <>
+            <div className="mvm-pick">
+              <span className="mvm-side">
+                <em>{t('wh.moveFrom')}</em>
+                <code>{shortLoc(fromLoc)}</code>
+                <span className="mvm-mat" title={entry?.mat_name}>{entry?.mat_name}</span>
+              </span>
+              <span className="mvm-arrow" aria-hidden="true">→</span>
+              <span className="mvm-side is-target" data-on={Boolean(target)}>
+                <em>{t('wh.moveTo')}</em>
+                {target
+                  ? <code key={target}>{shortLoc(target)}</code>
+                  : <span className="mvm-ask">{t('wh.movePickHint')}</span>}
+              </span>
+              <span className="mvm-free">{t('wh.moveFree', { n: formatNumber(freeCount) })}</span>
+            </div>
 
-          <label className="mv-search">
-            <Search size={13} />
-            <input
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setLimit(PAGE);
-              }}
-              placeholder={t('wh.moveSearch')}
-              aria-label={t('wh.moveSearch')}
-            />
-          </label>
-
-          {error && <div className="mv-error">{error}</div>}
-          {!data && !error && <div className="wh-empty">{t('wh.loading')}</div>}
-          {data && list.length === 0 && <div className="wh-empty">{t('wh.moveEmptyList')}</div>}
-
-          {data && list.length > 0 && (
-            <div className="mv-list" role="listbox" aria-label={t('wh.moveTo')}>
-              {shown.map((cell) => {
-                const pct = Number(fill[cell.loc] ?? 0) || 0;
-                return (
+            <div className="mvm-find">
+              <span className="mvm-search">
+                <Search size={13} />
+                <input
+                  type="text"
+                  value={query}
+                  placeholder={t('wh.moveSearchPh')}
+                  spellCheck={false}
+                  onChange={(event) => onSearch(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' && found) {
+                      event.preventDefault();
+                      pick(found);
+                    }
+                  }}
+                />
+                {query && (
                   <button
-                    key={cell.loc}
                     type="button"
-                    role="option"
-                    aria-selected={pick === cell.loc}
-                    className="mv-opt"
-                    data-on={pick === cell.loc}
-                    onClick={() => setPick(cell.loc)}
+                    className="mvm-clear"
+                    aria-label={t('wh.cancel')}
+                    onClick={() => onSearch('')}
                   >
-                    <b>{shortLoc(cell.loc)}</b>
-                    <span className="mv-opt-tags">
-                      {pct > 0 && <em>{pct}%</em>}
-                      <i>{t('wh.free')}</i>
-                    </span>
+                    <X size={12} />
                   </button>
+                )}
+              </span>
+              {searchMiss && <em className="mvm-miss">{t('wh.moveNotFound')}</em>}
+              {hints.length > 0 && (
+                <span className="mvm-hints">
+                  <em>{t('wh.moveHints')}</em>
+                  {hints.map(({ loc, kind }) => (
+                    <button
+                      key={loc}
+                      type="button"
+                      className="mvm-hint"
+                      data-kind={kind}
+                      data-on={target === loc}
+                      title={kind === 'same' ? t('wh.moveSameMat') : t('wh.moveFreeSlot')}
+                      onClick={() => pick(loc)}
+                    >
+                      {shortLoc(loc)}
+                    </button>
+                  ))}
+                </span>
+              )}
+            </div>
+
+            <div className="mvm-map" ref={mapRef}>
+              {!ready && <div className="mvm-wait">{t('wh.loading')}</div>}
+              {ready && racks.length === 0 && <div className="wh-empty">{t('wh.noResult')}</div>}
+              {racks.map((rack) => {
+                const isOpen = openRacks.has(rack.code);
+                return (
+                  <section className="mvm-rack" key={rack.code} data-rack={rack.code} data-open={isOpen}>
+                    <button
+                      type="button"
+                      className="mvm-rack-head"
+                      aria-expanded={isOpen}
+                      onClick={() => toggleRack(rack.code)}
+                    >
+                      <b>{rack.code}</b>
+                      {rack.zone && <span>{zoneLabel(rack.zone)}</span>}
+                      <i>{rack.used}/{rack.total}</i>
+                      <ChevronDown size={12} className="mvm-chev" />
+                    </button>
+                    {isOpen && rack.rows.map((row) => (
+                      <div className="mvm-row" key={`${rack.code}-${row.layer}`}>
+                        <span className="mvm-lv">{t('wh.layerShort', { n: row.layer })}</span>
+                        <div className="mvm-slots">
+                          {row.cells.map((cell) => {
+                            const bag = slots[cell.loc] ?? [];
+                            const pct = bag.length ? Number(fill[cell.loc] ?? 0) : 0;
+                            const full = Number(fill[cell.loc] ?? 0) >= 100;
+                            const same = Boolean(matNo) && bag.some((item) => item.mat_no === matNo);
+                            const isFrom = cell.loc === fromLoc;
+                            const disabled = isFrom || full;
+                            return (
+                              <button
+                                key={cell.loc}
+                                type="button"
+                                className="mvm-slot"
+                                data-loc={cell.loc}
+                                data-state={isFrom ? 'from' : (full ? 'full' : (same ? 'same' : 'free'))}
+                                data-on={target === cell.loc}
+                                data-found={found === cell.loc || undefined}
+                                /* Không dùng `disabled` của trình duyệt: nút bị khoá sẽ không nhận
+                                   sự kiện rê chuột, nên ô đang chứa PO sẽ "im lặng" khi hover. */
+                                data-off={disabled || undefined}
+                                aria-disabled={disabled || undefined}
+                                title={cellTitle(cell, pct, full, bag)}
+                                onMouseEnter={() => setHoverInfo(cellTitle(cell, pct, full, bag))}
+                                onFocus={() => setHoverInfo(cellTitle(cell, pct, full, bag))}
+                                onMouseLeave={() => setHoverInfo('')}
+                                onBlur={() => setHoverInfo('')}
+                                onClick={() => { if (!disabled) pick(cell.loc); }}
+                              >
+                                {cell.slot}
+                                {bag.length > 1 && <i>{bag.length}</i>}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </section>
                 );
               })}
             </div>
-          )}
-          {list.length > shown.length && (
-            <button type="button" className="mv-more" onClick={() => setLimit((n) => n + PAGE)}>
-              {t('wh.moveMore', { n: formatNumber(list.length - shown.length) })}
-            </button>
-          )}
-        </div>
+          </>
+        )}
 
-        <div className="place-foot">
-          <div className="place-foot-btns">
-            <em className="mv-pending">{t('wh.movePending')}</em>
-            <button type="button" className="btn btn-ghost" onClick={onClose}>{t('wh.cancel')}</button>
-            <button type="button" className="btn btn-primary" disabled title={t('wh.movePending')}>
-              <ArrowRightLeft size={14} />
-              {t('wh.moveConfirm')}
+        <footer className="mvm-foot">
+          {error
+            ? <em className="mvm-err">{error}</em>
+            : hoverInfo && <em className="mvm-hover">{hoverInfo}</em>}
+          <button type="button" className="mvm-btn" onClick={onClose}>{t('wh.cancel')}</button>
+          {!needConfig && (
+            <button
+              type="button"
+              className="mvm-btn is-primary"
+              onClick={submit}
+              disabled={!target || busy || !ready}
+            >
+              <ArrowRightLeft size={13} />
+              {busy ? t('wh.saving') : t('wh.moveConfirm')}
             </button>
-          </div>
-        </div>
+          )}
+        </footer>
       </div>
     </div>
   );

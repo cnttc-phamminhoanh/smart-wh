@@ -27,11 +27,12 @@ import {
 import * as accounts from './users.mjs';
 import { config, useBiDatabase, useDatabase } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
-import { getWarehouse, normalizeWarehouse, placeEntries, placementsByKey, placementsOfUser, removeEntries, removeOwnPlacements, setSlotFill, WAREHOUSES } from './warehouse.mjs';
+import { getWarehouse, moveEntry, normalizeWarehouse, placeEntries, placementsByKey, placementsOfUser, removeEntries, removeOwnPlacements, setSlotFill, WAREHOUSES } from './warehouse.mjs';
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
 import { warmReceipts, refreshReceipts } from './dashboard-receipts.mjs';
 import { warmStock, refreshStock } from './dashboard-stock.mjs';
 import { getFailPanel, getKpiDetail, getKpiSummary } from './kpi.mjs';
+import { lotsOfPo } from './po-lots.mjs';
 
 /**
  * Nhóm mã / dãy kệ: đã nối SQL Server và đã tạo bảng swh.* thì đọc từ DB,
@@ -233,6 +234,25 @@ apiRouter.get('/warehouse/f3/slots', async (req, res, next) => {
     }
     const map = await placementsByKey(req.query?.wh);
     res.json({ key, slots: map.get(key) || [] });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Số lô (made_lot) của một dòng PO — lấy từ phiếu báo nhận hàng bên ERP.
+ * Dùng cho khối "Lô hàng" trong chi tiết PO.
+ */
+apiRouter.get('/po/lots', async (req, res, next) => {
+  try {
+    const poNo = String(req.query?.po_no || '').trim();
+    const matNo = String(req.query?.mat_no || '').trim();
+    if (!poNo || !matNo) {
+      res.status(400).json({ error: { code: 'BAD_KEY', message: 'Thiếu số PO hoặc mã NPL.' } });
+      return;
+    }
+    const result = await lotsOfPo({ poNo, matNo });
+    res.json({ po_no: poNo, mat_no: matNo, ...result });
   } catch (error) {
     next(error);
   }
@@ -761,6 +781,27 @@ apiRouter.put('/warehouse/:wh/remove', requireWrite, async (req, res, next) => {
     res.json({ ...result, warehouse: warehouse.stats, wh });
   } catch (err) {
     next(err);
+  }
+});
+
+/** Dời một PO sang ô kệ khác (chỉ đổi ô, giữ nguyên số lượng / lô / ghi chú). */
+apiRouter.put('/warehouse/:wh/move', requireWrite, async (req, res) => {
+  const wh = normalizeWarehouse(req.params.wh ?? req.body?.wh);
+  try {
+    const result = await moveEntry(wh, req.body?.from, req.body?.to, req.body?.key);
+    const warehouse = await getWarehouse(wh);
+    res.json({ ...result, warehouse: warehouse.stats, wh });
+  } catch (error) {
+    if (error?.code === 'BAD_LOCATION' || error?.code === 'BAD_TARGET'
+      || error?.code === 'EMPTY' || error?.code === 'SLOT_FULL') {
+      res.status(400).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    if (error?.code === 'NOT_FOUND') {
+      res.status(404).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    throw error;
   }
 });
 

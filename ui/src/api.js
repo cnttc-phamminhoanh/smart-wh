@@ -139,6 +139,10 @@ export const api = {
   /* Mọi ô kệ đang chứa một dòng PO (một PO có thể chia nhiều ô). */
   slotsOf: (key) => request(`/api/warehouse/f3/slots?key=${encodeURIComponent(key)}`),
 
+  /* Số lô (made_lot) của một dòng PO — lấy từ phiếu báo nhận hàng bên ERP. */
+  lotsOf: ({ po_no: poNo, mat_no: matNo }, signal) =>
+    request(`/api/po/lots${toQuery({ po_no: poNo, mat_no: matNo })}`, { signal }),
+
   /* Dashboard quản lý kho: 6 thẻ số liệu + 3 biểu đồ. */
   dashboard: (signal) => request('/api/dashboard', { signal }),
 
@@ -201,6 +205,13 @@ export const api = {
     request(`/api/warehouse/${encodeURIComponent(wh || 'F3')}/remove`, {
       method: 'PUT',
       body: JSON.stringify({ loc, keys, wh }),
+    }),
+
+  /** Dời một PO sang ô kệ khác trong cùng kho (giữ nguyên số lượng / lô / ghi chú). */
+  moveOnShelf: (wh, from, to, key) =>
+    request(`/api/warehouse/${encodeURIComponent(wh || 'F3')}/move`, {
+      method: 'PUT',
+      body: JSON.stringify({ from, to, key, wh }),
     }),
 
   /** Mức độ đầy (%) của một ô kệ. */

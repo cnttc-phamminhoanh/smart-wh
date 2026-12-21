@@ -755,8 +755,19 @@ function StockChart({ panel, pick, onPick }) {
     <section className="db-stock">
       <header className="db-stock-head">
         <h4>{t('db.stock.title')}</h4>
+        <div className="db-stock-right">
+          {(pick.mat || pick.bucket || pick.year) && (
+            <button type="button" className="db-early-clear" onClick={() => onPick({ mat: '', bucket: '', year: '' })}>
+              {[pick.mat === 'other' ? t('db.stock.otherShort') : pick.mat,
+                pick.bucket ? t(`db.stock.status.${pick.bucket}`) : '', pick.year]
+                .filter(Boolean).join(' · ')}
+              <X size={10} />
+            </button>
+          )}
+        </div>
         {/* Hai nút chuyển nhóm hàng: may mặc (M1–M3) và đồ chơi (M4–M6) — để cùng dòng tiêu đề
-            cho gọn, không chiếm thêm một dòng trống phía trên các thẻ. */}
+            cho gọn, không chiếm thêm một dòng trống phía trên các thẻ. Chip lọc đang bật nằm
+            TRƯỚC hai nút này để mắt đọc "đang lọc gì → đang xem nhóm nào". */}
         <div className="db-stock-tabs" role="tablist" aria-label={t('db.stock.title')}>
           {STOCK_SECTIONS.map((item) => (
             <button
@@ -775,16 +786,6 @@ function StockChart({ panel, pick, onPick }) {
               <span>{t(`db.stock.section.${item.group}`)}</span>
             </button>
           ))}
-        </div>
-        <div className="db-stock-right">
-          {(pick.mat || pick.bucket || pick.year) && (
-            <button type="button" className="db-early-clear" onClick={() => onPick({ mat: '', bucket: '', year: '' })}>
-              {[pick.mat === 'other' ? t('db.stock.otherShort') : pick.mat,
-                pick.bucket ? t(`db.stock.status.${pick.bucket}`) : '', pick.year]
-                .filter(Boolean).join(' · ')}
-              <X size={10} />
-            </button>
-          )}
         </div>
       </header>
 
@@ -2315,7 +2316,7 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                       >
                         <span className="db-kpi-split-code">{slot.code}</span>
                         <b>{pending ? '…' : formatNumber(free)}</b>
-                        {!pending && <em>/{formatNumber(slot.total)}</em>}
+                        {!pending && <em>{' / '}{formatNumber(slot.total)}</em>}
                       </span>
                     );
                   })}
