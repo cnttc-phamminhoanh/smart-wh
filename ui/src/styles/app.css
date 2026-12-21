@@ -5233,6 +5233,8 @@
   color:#a08fba;
   text-align:center;
 }
+/* Dãy chỉ một tầng (kho F7): không có nhãn "T1", ô kệ dùng hết bề ngang */
+.wp-row[data-single=true] { grid-template-columns:minmax(0,1fr); }
 .wp-slots {
   display:grid;
   grid-template-columns:repeat(var(--n, 1),minmax(0,1fr));
@@ -6811,6 +6813,27 @@ button.pk-date:hover {
 .db-kpi-modal[data-kind="aged"] {
   height:calc(100vh - 96px);
 }
+/* Phần biểu đồ nằm trên bảng chi tiết không bao giờ bị bỏ đi: biểu đồ là thứ sếp xem
+   trước tiên. Màn hình đủ chỗ thì biểu đồ đứng yên, bảng tự cuộn bên dưới. */
+.db-kpi-modal[data-kind="early"] .db-early,
+.db-kpi-modal[data-kind="stock"] .db-stock,
+.db-fail-top {
+  flex:0 0 auto;
+  min-height:0;
+}
+.db-fail-detail-body {
+  padding-bottom:8px;
+}
+.db-kpi-head-end {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  margin-left:auto;
+}
+.db-kpi-head-end .db-kpi-close {
+  margin-left:0;
+}
+
 .db-kpi-modal .db-detail-foot {
   padding:8px 16px 10px;
   border-top:1px solid var(--line);
@@ -7137,27 +7160,33 @@ button.pk-date:hover {
   border:1px solid var(--bd);
   border-radius:14px;
   background:var(--bg);
+  cursor:pointer;
   transition:transform .12s ease, box-shadow .12s ease, border-color .12s ease;
+}
+/* Cả thẻ bấm được nên cần viền tiêu điểm khi đi bằng phím Tab. */
+.db-early-bcard:focus-visible {
+  outline:2px solid color-mix(in srgb, var(--c) 60%, #fff);
+  outline-offset:2px;
 }
 .db-early-bcard[data-bucket="7to10"] { --c:#a8801a; --bg:#fdf9ec; --bd:#f2e5c4; }
 .db-early-bcard[data-bucket="10to15"] { --c:#b3692b; --bg:#fdf4ec; --bd:#f5dfcb; }
 .db-early-bcard[data-bucket="gt15"] { --c:#cd6f97; --bg:#fdf4f9; --bd:#f7dceb; }
-/* Icon cảnh báo ở góc phải trên thẻ giao sớm, màu theo mức. */
-.db-early-warn {
-  position:absolute;
-  top:8px;
-  right:9px;
-  color:var(--c);
-  opacity:.85;
-  pointer-events:none;
-}
-/* Icon cảnh báo ở góc phải trên thẻ giao sớm, màu theo mức. */
-.db-early-warn {
+/* Huy hiệu cảnh báo góc phải trên thẻ giao sớm: ô bo tròn nền nhạt cùng tông mức, viền
+   mảnh, icon nét đậm — nhìn như một nhãn được thiết kế chứ không phải icon rời trôi ở góc. */
+.db-early-ico {
   position:absolute;
   top:7px;
-  right:9px;
+  right:8px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  width:22px;
+  height:22px;
+  border:1px solid color-mix(in srgb, var(--c) 34%, #fff);
+  border-radius:8px;
+  background:color-mix(in srgb, var(--c) 15%, #fff);
   color:var(--c);
-  opacity:1;
+  box-shadow:0 1px 2px color-mix(in srgb, var(--c) 20%, transparent);
   pointer-events:none;
 }
 .db-early-bcard:hover { transform:translateY(-1px); box-shadow:0 10px 20px -14px #3d2f6b4d; }
@@ -7288,6 +7317,23 @@ button.pk-date:hover {
 }
 @media (max-width:1100px) {
   .db-early-grid { grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+  /* Hẹp thì lưới thành 2 hàng nên nén từng thẻ cho đỡ cao, tránh chiếm hết chỗ của bảng. */
+  .db-early { padding:10px 12px 9px; gap:6px; }
+  .db-early-bcard { padding:8px 10px 9px; }
+  .db-early-big { min-height:24px; margin-top:4px; }
+  .db-early-big b { font-size:21px; }
+  .db-early-div { margin:6px 0 6px; }
+  .db-early-grow { min-height:31px; }
+  .db-early-gname { width:38px; }
+}
+/* Màn hình thấp: nén thêm một nhịp nữa để phần đầu không đẩy bảng chi tiết ra ngoài. */
+@media (max-height:820px) {
+  .db-early { padding:9px 12px 8px; gap:6px; }
+  .db-early-big { min-height:23px; margin-top:4px; }
+  .db-early-big b { font-size:21px; }
+  .db-early-div { margin:6px 0 6px; }
+  .db-early-grow { min-height:30px; }
+  .db-early-gpill { padding:2px 4px 3px; }
 }
 
 /* ── Biểu đồ thẻ "tổng giá trị tồn kho": 6 mức tuổi tồn × mã hàng ──
@@ -7297,8 +7343,9 @@ button.pk-date:hover {
   display:flex;
   flex:none;
   flex-direction:column;
-  gap:6px;
-  padding:10px 16px 9px;
+  /* Giãn dọc rộng tay: dòng tiêu đề, dãy thẻ và các dòng mã M không dán vào nhau. */
+  gap:11px;
+  padding:14px 16px 13px;
   border-bottom:1px solid var(--line);
   background:linear-gradient(180deg,#fbf8ff,#fff);
 }
@@ -7361,7 +7408,7 @@ button.pk-date:hover {
 .db-stock-grid {
   display:grid;
   grid-template-columns:repeat(6,minmax(0,1fr));
-  gap:7px;
+  gap:10px;
 }
 .db-stock-card {
   --c:#7c5cf0;
@@ -7369,8 +7416,8 @@ button.pk-date:hover {
   --bd:#e9e0fa;
   display:flex;
   flex-direction:column;
-  gap:1px;
-  padding:7px 9px 8px 12px;
+  gap:2px;
+  padding:10px 10px 11px 13px;
   /* Cùng khung với các thẻ KPI (bo 13px, viền --line, bóng mềm): nền chỉ phớt màu ở nửa trên
      rồi chuyển trắng, nên vẫn thấy sắc mức cảnh báo mà chữ không bị nhạt. */
   border:1px solid var(--line);
@@ -7455,7 +7502,7 @@ button.pk-date:hover {
   display:flex;
   align-items:baseline;
   gap:6px;
-  margin:5px 0 0;
+  margin:7px 0 0;
 }
 /* Số lô: cùng màu xám với mã M, chỉ số tiền mới mang màu mức cảnh báo. */
 .db-stock-lots {
@@ -7469,7 +7516,7 @@ button.pk-date:hover {
 /* Đường kẻ mảnh tách phần đầu thẻ (mức + tổng) khỏi 3 dòng mã M. */
 .db-stock-div {
   height:1px;
-  margin:4px 0 3px;
+  margin:9px 0 7px;
   background:linear-gradient(90deg,color-mix(in srgb, var(--c) 22%, #fff),#00000000);
 }
 
@@ -7478,7 +7525,7 @@ button.pk-date:hover {
   display:flex;
   align-items:baseline;
   gap:6px;
-  padding:1px 4px;
+  padding:3px 5px;
   border:1px solid transparent;
   border-radius:6px;
   background:transparent;
@@ -7506,6 +7553,7 @@ button.pk-date:hover {
   overflow:hidden;
   text-overflow:ellipsis;
 }
+.db-stock-mrow + .db-stock-mrow { margin-top:3px; }
 .db-stock-mrow:hover { background:color-mix(in srgb, var(--c) 9%, #fff); }
 .db-stock-mrow[data-on] { border-color:var(--c); background:color-mix(in srgb, var(--c) 13%, #fff); }
 .db-stock-mrow[data-zero=true] b { color:color-mix(in srgb, var(--c) 24%, #c6b9d8); font-weight:800; }
@@ -7609,6 +7657,11 @@ button.pk-date:hover {
 }
 .db-fail-modal .db-kpi-head {
   padding-bottom:10px;
+}
+/* Cùng lý do với các hộp thoại khác: chiều cao cố định để phần đầu (kế hoạch + tuổi tồn)
+   biết mốc mà co lại; nếu để chiều cao tự động thì nó luôn đẩy bảng chi tiết ra ngoài. */
+.db-fail-modal {
+  height:calc(100vh - 96px);
 }
 .db-kpi-modal .db-kpi-head .db-kpi-close {
   margin-left:auto;
@@ -12355,6 +12408,9 @@ button.pk-date:hover {
 }
 .whd-chip.is-slot { background:#fff8ec; border-color:#f6e4c4; color:#8a5a11; }
 .whd-chip.is-slot em { color:#b08a3d; }
+/* Giá trị tiền của dòng hàng (cột usd_amt bên ERP) — tông hồng của theme, khác hẳn ô số lượng */
+.whd-chip.is-amt { background:#fff5f9; border-color:#fbd9e6; color:#a33059; }
+.whd-chip.is-amt em { color:#c9738f; }
 .whd-chip.is-note { background:#fbfaff; border-color:#efeaf8; color:#6b5b84; font-weight:700; }
 .whd-chip.is-long { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .whd-dot { width:7px; height:7px; border-radius:50%; display:inline-block; }
@@ -12449,6 +12505,20 @@ button.pk-date:hover {
   border-radius:18px;
 }
 
+/* Hiện lên mượt: nền mờ dần, khung nhích nhẹ lên thay vì "bụp" một cái.
+   Chỉ dùng opacity + transform nên máy yếu vẫn chạy êm. */
+@keyframes mvmFade { from { opacity:0; } to { opacity:1; } }
+@keyframes mvmPop {
+  from { opacity:0; transform:translateY(7px) scale(.986); }
+  to { opacity:1; transform:none; }
+}
+.mvm-root .po-modal-backdrop { animation:mvmFade .15s ease-out both; }
+.mvm-modal { animation:mvmPop .19s cubic-bezier(.2,.75,.3,1) both; }
+@media (prefers-reduced-motion: reduce) {
+  .mvm-root .po-modal-backdrop,
+  .mvm-modal { animation:none; }
+}
+
 /* Đầu hộp thoại: một tiêu đề, một dòng phụ, nút đóng nhẹ */
 .mvm-head {
   display:flex;
@@ -12469,22 +12539,24 @@ button.pk-date:hover {
   overflow:hidden;
   text-overflow:ellipsis;
 }
+/* Nút đóng: cùng kiểu với các hộp thoại khác — nền trắng, viền mảnh, bo góc nhẹ.
+   Không dùng nền tím tròn và không xoay icon khi rê chuột. */
 .mvm-close {
   margin-left:auto;
   flex:none;
-  width:28px;
-  height:28px;
+  width:26px;
+  height:26px;
   display:grid;
   place-items:center;
   padding:0;
-  border:none;
-  border-radius:50%;
-  background:#f6f1fb;
-  color:#8b7aa3;
+  border:1px solid var(--line);
+  border-radius:9px;
+  background:#fff;
+  color:#8a7699;
   cursor:pointer;
-  transition:background .15s ease, color .15s ease, transform .15s ease;
+  transition:background .15s ease, border-color .15s ease, color .15s ease;
 }
-.mvm-close:hover { background:#ffe9f2; color:var(--brand-ink); transform:rotate(90deg); }
+.mvm-close:hover { background:#fff0f7; border-color:#ffc2da; color:var(--brand-ink); }
 .mvm-close:focus-visible { outline:2px solid #ffc0d6; outline-offset:1px; }
 
 /* Cặp ô: đang ở → ô đích */
@@ -12517,6 +12589,36 @@ button.pk-date:hover {
 .mvm-ask { font-size:11px; color:#a294b8; line-height:1.5; }
 .mvm-arrow { text-align:center; color:#c9bcd8; font-size:14px; }
 .mvm-free { font-size:11px; font-weight:800; color:#6f5f8c; white-space:nowrap; }
+
+/* Phạm vi xem: chỉ dãy mình quản lý, hay mọi dãy (để mượn tạm ô của dãy khác) */
+.mvm-scope {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  flex-wrap:wrap;
+  padding:6px 18px;
+  background:#fff;
+  border-bottom:1px solid #f7effb;
+  flex:none;
+}
+.mvm-scope-bt {
+  display:inline-flex;
+  align-items:center;
+  gap:4px;
+  height:22px;
+  padding:0 9px;
+  border:1px solid #ece0f6;
+  border-radius:999px;
+  background:#fff;
+  color:#8d7fa6;
+  font-size:10.5px;
+  font-weight:800;
+  cursor:pointer;
+  transition:border-color .15s ease, background .15s ease, color .15s ease;
+}
+.mvm-scope-bt:hover { border-color:#ddc9ee; background:#fbf6ff; color:#6f5f8c; }
+.mvm-scope-bt[data-on=true] { border-color:#ffc9dd; background:#fff2f8; color:var(--brand-ink); }
+.mvm-scope-bt:focus-visible { outline:2px solid #ffd0e0; outline-offset:1px; }
 
 /* Ô tìm ô + gợi ý nhanh trên cùng một hàng */
 .mvm-find {
@@ -12605,7 +12707,8 @@ button.pk-date:hover {
 }
 .mvm-map::-webkit-scrollbar { width:8px; }
 .mvm-map::-webkit-scrollbar-thumb { background:#d9c8ec; border-radius:999px; }
-.mvm-wait { padding:26px 0; text-align:center; font-size:11.5px; color:#a294b8; }
+/* Trạng thái chờ: giữ sẵn chiều cao để hộp thoại không "phình" một cái khi sơ đồ hiện ra. */
+.mvm-wait { padding:26px 0; min-height:300px; text-align:center; font-size:11.5px; color:#a294b8; }
 
 /* Mỗi dãy là một thẻ thu gọn được */
 .mvm-rack {
@@ -12616,6 +12719,18 @@ button.pk-date:hover {
   scroll-margin-top:6px;
 }
 .mvm-rack[data-open=true] { padding-bottom:9px; }
+.mvm-rack-head .mvm-foreign {
+  margin-left:0;
+  padding:1px 6px;
+  border:1px dashed #e2d0ea;
+  border-radius:999px;
+  font-style:normal;
+  font-size:9px;
+  font-weight:800;
+  letter-spacing:.2px;
+  color:#9a7fb5;
+  background:#fcf8ff;
+}
 .mvm-rack-head {
   display:flex;
   align-items:center;
@@ -12638,7 +12753,11 @@ button.pk-date:hover {
 .mvm-row { display:flex; align-items:center; gap:7px; }
 .mvm-row + .mvm-row { margin-top:3px; }
 .mvm-lv { flex:none; width:26px; font-size:9.5px; font-weight:800; color:#b3a5c4; }
+/* Dãy một tầng (kho F7): bỏ nhãn tầng cho ô rộng ra */
+.mvm-row[data-single=true] .mvm-lv { display:none; }
 .mvm-slots { display:flex; flex-wrap:wrap; gap:3px; }
+/* Dãy khai báo số ô mỗi hàng (kho F7: 10 ô/hàng) thì xuống hàng đúng chỗ đó */
+.mvm-slots[data-per] { display:grid; grid-template-columns:repeat(var(--per, 10), 24px); }
 .mvm-slot {
   position:relative;
   width:24px;
@@ -12742,4 +12861,100 @@ button.pk-date:hover {
   .mvm-pick { grid-template-columns:minmax(0,1fr) 16px minmax(0,1fr); }
   .mvm-free { grid-column:1 / -1; text-align:right; }
   .mvm-search { width:100%; }
+}
+
+
+/* Màn hình thấp hoặc hẹp: biểu đồ (2 hàng thẻ) cộng bảng không đủ chỗ, nên cho CẢ hộp thoại
+   cuộn một mạch từ trên xuống — biểu đồ hiện trọn vẹn trước, kéo xuống là tới bảng.
+   Không ẩn bớt thứ gì, cũng không cắt cụt thẻ nào.
+   Đặt ở cuối tệp: các khai báo gốc phía trên cùng độ ưu tiên, phải xét theo thứ tự khai báo. */
+@media (max-width:1120px), (max-height:760px) {
+  .db-kpi-modal[data-kind="early"],
+  .db-kpi-modal[data-kind="stock"],
+  .db-kpi-modal[data-kind="aged"],
+  .db-fail-modal {
+    height:auto;
+    max-height:calc(100vh - 72px);
+    overflow:auto;
+    overscroll-behavior:contain;
+  }
+  .db-kpi-modal .db-kpi-head,
+  .db-fail-modal .db-kpi-head {
+    position:sticky;
+    top:0;
+    z-index:3;
+    background:#fff;
+    border-bottom:1px solid var(--line);
+  }
+  .db-kpi-modal .db-kpi-body,
+  .db-fail-detail-body {
+    flex:0 0 auto;
+    max-height:none;
+    min-height:0;
+    /* Chiều cao tự co theo nội dung nên `auto` không sinh thanh cuộn dọc;
+       vẫn cần `auto` để bảng rộng hơn màn hình thì cuộn ngang trong khung, không tràn ra ngoài. */
+    overflow:auto;
+  }
+  /* Bảng dài ra theo nội dung nên tiêu đề cột không cần dính nữa (dính sẽ đè lên thanh tiêu đề). */
+  .db-kpi-modal .db-kpi-table thead th,
+  .db-kpi-modal .db-fail-table thead th {
+    position:static;
+  }
+  .db-fail-detail {
+    flex:0 0 auto;
+    min-height:0;
+  }
+  .db-fail-modal .db-kpi-body {
+    flex:0 0 auto;
+  }
+
+  /* Thanh cuộn: mảnh, bo tròn và thụt hẳn vào trong. Mặc định thanh cuộn bám sát mép hộp
+     nên nó chạy đè lên đường viền bo góc, trông như tràn ra ngoài hộp thoại.
+     Lưu ý: KHÔNG đặt `scrollbar-width`/`scrollbar-color` ở đây — Chrome sẽ bỏ qua phần
+     ::-webkit-scrollbar bên dưới và quay về thanh cuộn mặc định bám mép. */
+  .db-kpi-modal,
+  .db-fail-modal {
+    scrollbar-gutter:stable;
+  }
+  .db-kpi-modal::-webkit-scrollbar,
+  .db-fail-modal::-webkit-scrollbar {
+    width:15px;
+    height:12px;
+  }
+  .db-kpi-modal::-webkit-scrollbar-track,
+  .db-fail-modal::-webkit-scrollbar-track {
+    background:transparent;
+    /* Chừa khoảng trên/dưới để thanh cuộn không chạy vào hai góc bo tròn. */
+    margin:22px 0 18px;
+  }
+  .db-kpi-modal::-webkit-scrollbar-thumb,
+  .db-fail-modal::-webkit-scrollbar-thumb {
+    background:#d3c1e7;
+    border:5px solid transparent;
+    border-radius:99px;
+    background-clip:padding-box;
+  }
+  .db-kpi-modal::-webkit-scrollbar-thumb:hover,
+  .db-fail-modal::-webkit-scrollbar-thumb:hover {
+    background:#bda4da;
+    background-clip:padding-box;
+  }
+  /* Bảng rộng hơn màn hình: thanh cuộn ngang cũng thu nhỏ, thụt hai đầu cho khỏi chạm góc. */
+  .db-kpi-modal .db-kpi-body::-webkit-scrollbar,
+  .db-fail-modal .db-fail-detail-body::-webkit-scrollbar {
+    width:11px;
+    height:11px;
+  }
+  .db-kpi-modal .db-kpi-body::-webkit-scrollbar-track,
+  .db-fail-modal .db-fail-detail-body::-webkit-scrollbar-track {
+    background:transparent;
+    margin:0 8px;
+  }
+  .db-kpi-modal .db-kpi-body::-webkit-scrollbar-thumb,
+  .db-fail-modal .db-fail-detail-body::-webkit-scrollbar-thumb {
+    background:#d9caea;
+    border:4px solid transparent;
+    border-radius:99px;
+    background-clip:padding-box;
+  }
 }

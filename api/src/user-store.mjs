@@ -87,8 +87,11 @@ export const shelfKeyOf = (row) =>
  * Dùng để gợi ý ô trống đúng khu vực: dãy khai báo được ưu tiên trước, đúng thứ tự đã chọn.
  */
 const MAX_RACKS = 120;
-/* Mã dãy kệ, có thể kèm tiền tố kho cho kho thứ hai: "A1" hoặc "F10:A1". */
-const RACK_CODE = /^[A-Z0-9._-]{1,20}(?::[A-Z0-9]{1,3})?$/;
+/* Mã dãy kệ, có thể kèm tiền tố kho cho kho thứ hai: "A1" hoặc "F10:A1".
+   Kho F7 đánh số dãy dạng "F7-1"…"F7-11" (dài hơn 3 ký tự) nên phần sau dấu ":"
+   phải cho phép cả chữ, số, gạch nối — trước đây giới hạn 3 ký tự nên dãy F7 bị
+   coi là mã sai và mất sạch khi đọc lại. */
+const RACK_CODE = /^[A-Z0-9._-]{1,20}(?::[A-Z0-9._-]{1,20})?$/;
 
 export const sanitizeRacks = (input) => {
   const list = Array.isArray(input) ? input : String(input ?? '').split(',');

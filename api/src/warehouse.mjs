@@ -24,6 +24,7 @@ import { inspectStates, inspectOf } from './inspection.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const LAYOUT_FILES = {
   F3: path.join(here, '..', 'data', 'warehouse-f3.json'),
+  F7: path.join(here, '..', 'data', 'warehouse-f7.json'),
   F10: path.join(here, '..', 'data', 'warehouse-f10.json'),
 };
 const PLACE_FILE = path.join(here, '..', 'data', 'warehouse-placements.json');
@@ -38,7 +39,11 @@ export const normalizeWarehouse = (raw) => {
   return WAREHOUSES.includes(code) ? code : WAREHOUSE;
 };
 
-export const LOC_PATTERN = /^GIF(?:3|10)-[A-G]\d{1,2}-\d{1,2}-\d{1,3}$/;
+/**
+ * Mã ô kệ hợp lệ: kho F3/F10 có tầng (`GIF3-A1-1-05`), kho F7 một tầng nên mã chỉ
+ * còn 3 phần (`F7-1-1` = kho, dãy, ô) đúng như nhãn dán trên kệ.
+ */
+export const LOC_PATTERN = /^(?:GIF(?:3|10)-[A-G]\d{1,2}-\d{1,2}-\d{1,3}|F7-\d{1,2}-\d{1,3})$/;
 const MAX_ENTRIES_PER_SLOT = 40;
 const MAX_KEYS_PER_CALL = 300;
 
@@ -75,7 +80,7 @@ export const allLocCodes = (rawWh) => {
   const prefix = layout.codePrefix || (wh === 'F10' ? 'GIF10' : 'GIF3');
   layout.zones.forEach((zone) => {
     zone.racks.forEach((rack) => {
-      for (let layer = 1; layer <= rack.layers; layer += 1) {
+      for (let layer = 1; layer <= (rack.layers ?? 1); layer += 1) {
         for (let slot = 1; slot <= rack.slots; slot += 1) {
           codes.add(`${prefix}-${rack.code}-${layer}-${slot}`);
         }
@@ -174,6 +179,25 @@ const lotColReady = async () => {
 };
 
 /**
+ * Cột `usd_amt` (giá trị tiền của dòng hàng, USD) do bên ERP ghi vào.
+ * Chưa có cột thì bỏ qua — ngăn kéo ô kệ chỉ không hiện phần giá trị.
+ */
+let amtCol = null;
+let amtCheckedAt = 0;
+const usdColReady = async () => {
+  if (amtCol === true) return true;
+  if (amtCol === false && Date.now() - amtCheckedAt < 60000) return false;
+  amtCheckedAt = Date.now();
+  try {
+    const rows = await query(`SELECT COL_LENGTH(N'swh.wh_placements', N'usd_amt') AS len`);
+    amtCol = Number(rows[0]?.len ?? 0) > 0;
+  } catch {
+    amtCol = false;
+  }
+  return amtCol;
+};
+
+/**
  * Cột `st_no` cũng do bên ERP thêm sau, varchar(10) NOT NULL, cũng không có mặc định.
  * Chưa rõ nghiệp vụ nên ghi chuỗi rỗng cho đủ cột; có cột thì mới ghi.
  */
@@ -228,6 +252,8 @@ const rowToEntry = (row) => ({
   mat_name: row.mat_name ?? '',
   qty: row.qty === null || row.qty === undefined ? null : Number(row.qty),
   unit: row.unit ?? '',
+  /* Giá trị tiền (USD) của dòng hàng — ERP ghi, dòng cũ có thể chưa có. */
+  usd_amt: row.usd_amt === null || row.usd_amt === undefined ? null : Number(row.usd_amt),
   /* Số lượng đặt của cả PO — getWarehouse gắn thêm sau khi tra đơn mua. */
   po_qty: null,
   po_unit: '',
@@ -250,8 +276,9 @@ const sqlSlots = async (rawWh) => {
   const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date)';
   const detail = (await detailColsReady()) ? `, ${DETAIL_COLS}` : '';
   const lot = (await lotColReady()) ? ', made_lot' : '';
+  const amt = (await usdColReady()) ? ', usd_amt' : '';
   const rows = await query(`
-    SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${detail}${lot}
+    SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${detail}${lot}${amt}
     FROM swh.wh_placements
     WHERE warehouse = @w
     ORDER BY loc, placed_at DESC`, { w: wh });
@@ -396,20 +423,30 @@ const sanitizeEntry = (raw, username, placedOn = '') => {
 const sqlPoQty = async (list) => {
   const nos = [...new Set(list.map((entry) => String(entry.po_no ?? '').trim()).filter(Boolean))];
   if (!nos.length) return new Map();
-  const rows = await query(`
-    SELECT o.sheet_no AS po_no, o.sheet_id AS po_id, o.sheet_qty AS qty, o.unit_no AS unit
-    FROM pur_order2 o WITH (NOLOCK)
-    WHERE o.sheet_no IN (SELECT value FROM OPENJSON(@nos))`,
-  { nos: JSON.stringify(nos.slice(0, 400)) });
   const out = new Map();
-  rows.forEach((row) => {
+  const add = (row) => {
     const no = String(row.po_no ?? '').trim();
     if (!no || row.qty === null || row.qty === undefined) return;
+    const mat = String(row.mat_no ?? '').trim().toUpperCase();
     const hit = { qty: Number(row.qty), unit: row.unit ?? '' };
     out.set(`${no}|${row.po_id ?? ''}`, hit);
+    /* Dòng hàng trên kệ ghi số PO + mã vật tư: đối chiếu theo vật tư để đúng dòng đơn,
+       kể cả khi số thứ tự dòng (po_id) bị lệch. */
+    if (mat) out.set(`${no}|#${mat}`, hit);
     /* Dòng cũ có thể thiếu po_id: vẫn tra được theo số PO. */
     if (!out.has(`${no}|*`)) out.set(`${no}|*`, hit);
-  });
+  };
+  /* Một kho có hơn 1.000 PO: phải chia lô để tra, không được cắt bớt —
+     cắt là những PO nằm sau bị mất số lượng đặt (lỗi từng gặp). */
+  for (let i = 0; i < nos.length; i += 1500) {
+    const rows = await query(`
+      SELECT o.sheet_no AS po_no, o.sheet_id AS po_id, o.goods_no AS mat_no,
+             o.sheet_qty AS qty, o.unit_no AS unit
+      FROM pur_order2 o WITH (NOLOCK)
+      WHERE o.sheet_no IN (SELECT value FROM OPENJSON(@nos))`,
+    { nos: JSON.stringify(nos.slice(i, i + 1500)) });
+    rows.forEach(add);
+  }
   return out;
 };
 
@@ -425,7 +462,10 @@ const attachPoQty = async (slots) => {
   }
   if (!byPo.size) return;
   list.forEach((entry) => {
-    const hit = byPo.get(`${entry.po_no}|${entry.po_id ?? ''}`) ?? byPo.get(`${entry.po_no}|*`);
+    const mat = String(entry.mat_no ?? '').trim().toUpperCase();
+    const hit = byPo.get(`${entry.po_no}|${entry.po_id ?? ''}`)
+      ?? (mat ? byPo.get(`${entry.po_no}|#${mat}`) : undefined)
+      ?? byPo.get(`${entry.po_no}|*`);
     if (!hit) return;
     entry.po_qty = hit.qty;
     entry.po_unit = hit.unit || entry.unit || '';
@@ -443,6 +483,19 @@ const attachInspect = async (slots) => {
     entry.inspect_state = hit.state;
     entry.inspect_at = hit.at ?? null;
   });
+};
+
+/**
+ * Gắn đủ thông tin tra cứu (số lượng đặt của PO, trạng thái kiểm) cho một danh sách
+ * dòng hàng vừa đọc từ DB. Dùng chung cho mọi chỗ trả danh sách dòng hàng về giao diện
+ * (mở ô kệ, lên kệ, bỏ khỏi kệ, chuyển ô) để chỗ nào cũng hiện đủ như nhau.
+ */
+const enrichItems = async (items) => {
+  if (!Array.isArray(items) || !items.length) return items;
+  const bag = { '': items };
+  await attachPoQty(bag);
+  await attachInspect(bag);
+  return items;
 };
 
 /** Toàn bộ hàng đang nằm trên kệ của một kho, kèm thống kê nhanh cho đầu trang. */
@@ -618,6 +671,7 @@ export const placeEntries = async (rawWh, rawLoc, rawEntries, username = '', pla
     const hasDetail = await detailColsReady();
     const hasLot = await lotColReady();
     const hasSt = await stNoColReady();
+    const hasAmt = await usdColReady();
     const detailInsert = hasDetail ? `, ${DETAIL_COLS}` : '';
     const detailSelect = hasDetail ? ', j.roll_qty, j.box_qty, j.color, j.note' : '';
     const lotInsert = hasLot ? ', made_lot' : '';
@@ -678,13 +732,15 @@ export const placeEntries = async (rawWh, rawLoc, rawEntries, username = '', pla
     { w: wh, loc: code, max: MAX_ENTRIES_PER_SLOT });
 
     const rows = await query(`
-      SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${hasDetail ? `, ${DETAIL_COLS}` : ''}${hasLot ? ', made_lot' : ''}
+      SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${hasDetail ? `, ${DETAIL_COLS}` : ''}${hasLot ? ', made_lot' : ''}${hasAmt ? ', usd_amt' : ''}
       FROM swh.wh_placements
       WHERE warehouse = @w AND loc = @loc
       ORDER BY placed_at DESC`, { w: wh, loc: code });
     return {
       loc: code,
-      items: rows.map(rowToEntry),
+      /* Gắn số lượng đặt + trạng thái kiểm ngay tại đây: giao diện dùng luôn danh sách
+         này để vẽ lại ô, không gọi lại API nên thiếu bước này là các ô đó bị trống. */
+      items: await enrichItems(rows.map(rowToEntry)),
       added,
       skipped: incoming.length - added,
     };
@@ -699,7 +755,12 @@ export const placeEntries = async (rawWh, rawLoc, rawEntries, username = '', pla
   const next = [...added, ...current].slice(0, MAX_ENTRIES_PER_SLOT);
   slots[code] = next;
   writeStore(wh, slots, store.fill);
-  return { loc: code, items: next, added: added.length, skipped: incoming.length - added.length };
+  return {
+    loc: code,
+    items: await enrichItems(next),
+    added: added.length,
+    skipped: incoming.length - added.length,
+  };
 };
 
 /**
@@ -728,16 +789,7 @@ export const removeEntries = async (rawWh, rawLoc, rawKeys) => {
     await sqlDropEmptyFill();
 
     let items = [];
-    if (code) {
-      const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date)';
-      const detail = (await detailColsReady()) ? `, ${DETAIL_COLS}` : '';
-      const rows = await query(`
-        SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at, ${onCol} AS placed_on, placed_by${detail}
-        FROM swh.wh_placements
-        WHERE warehouse = @w AND loc = @loc
-        ORDER BY placed_at DESC`, { w: wh, loc: code });
-      items = rows.map(rowToEntry);
-    }
+    if (code) items = await enrichItems(await slotRows(wh, code));
     return { loc: code, items, removed };
   }
 
@@ -778,9 +830,10 @@ const slotRows = async (wh, loc) => {
   const onCol = (await dateColReady()) ? 'placed_on' : 'CAST(NULL AS date)';
   const detail = (await detailColsReady()) ? `, ${DETAIL_COLS}` : '';
   const lot = (await lotColReady()) ? ', made_lot' : '';
+  const amt = (await usdColReady()) ? ', usd_amt' : '';
   const rows = await query(`
     SELECT loc, entry_key, po_no, po_id, mat_no, mat_name, qty, unit, placed_at,
-           ${onCol} AS placed_on, placed_by${detail}${lot}
+           ${onCol} AS placed_on, placed_by${detail}${lot}${amt}
     FROM swh.wh_placements
     WHERE warehouse = @w AND loc = @loc
     ORDER BY placed_at DESC`, { w: wh, loc });
@@ -840,8 +893,8 @@ export const moveEntry = async (rawWh, rawFrom, rawTo, rawKey) => {
     return {
       from,
       to,
-      fromItems: await slotRows(wh, from),
-      toItems: await slotRows(wh, to),
+      fromItems: await enrichItems(await slotRows(wh, from)),
+      toItems: await enrichItems(await slotRows(wh, to)),
       moved: 1,
     };
   }

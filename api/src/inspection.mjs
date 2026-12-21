@@ -31,21 +31,26 @@ export const inspectStates = async (rows) => {
   const nos = [...new Set(list.map((row) => String(row?.po_no ?? '').trim()).filter(Boolean))];
   if (!nos.length) return out;
 
-  let found;
+  const found = [];
   try {
-    found = await query(`
-      SELECT n.pur_no AS po_no,
-             n.pur_id AS po_id,
-             n.goods_no AS mat_no,
-             COUNT(*) AS notices,
-             /* sheet_sta1: 1 = đã kiểm xong. Thiếu/khác 1 đều tính là còn chờ kiểm. */
-             SUM(CASE WHEN ISNULL(n.sheet_sta1, '') = '1' THEN 0 ELSE 1 END) AS waiting,
-             MAX(COALESCE(n.qc_date, n1.check_date)) AS last_date
-      FROM dbo.pur_notice2 n WITH (NOLOCK)
-      LEFT JOIN dbo.pur_notice1 n1 WITH (NOLOCK) ON n1.sheet_no = n.sheet_no
-      WHERE n.pur_no IN (SELECT value FROM OPENJSON(@nos))
-      GROUP BY n.pur_no, n.pur_id, n.goods_no`,
-    { nos: JSON.stringify(nos.slice(0, 400)) });
+    /* Chia lô 400 số PO một lượt: một kho có thể hơn 1.000 PO, cắt bớt thì
+       những PO nằm sau bị coi như "chưa có đơn tạm nhập" (sai trạng thái). */
+    for (let i = 0; i < nos.length; i += 1500) {
+      const part = await query(`
+        SELECT n.pur_no AS po_no,
+               n.pur_id AS po_id,
+               n.goods_no AS mat_no,
+               COUNT(*) AS notices,
+               /* sheet_sta1: 1 = đã kiểm xong. Thiếu/khác 1 đều tính là còn chờ kiểm. */
+               SUM(CASE WHEN ISNULL(n.sheet_sta1, '') = '1' THEN 0 ELSE 1 END) AS waiting,
+               MAX(COALESCE(n.qc_date, n1.check_date)) AS last_date
+        FROM dbo.pur_notice2 n WITH (NOLOCK)
+        LEFT JOIN dbo.pur_notice1 n1 WITH (NOLOCK) ON n1.sheet_no = n.sheet_no
+        WHERE n.pur_no IN (SELECT value FROM OPENJSON(@nos))
+        GROUP BY n.pur_no, n.pur_id, n.goods_no`,
+      { nos: JSON.stringify(nos.slice(i, i + 1500)) });
+      found.push(...part);
+    }
   } catch {
     return null;
   }

@@ -571,23 +571,43 @@ function EarlyChart({ panel, pick, onPick }) {
       <div className="db-early-grid">
         {buckets.map((bucket) => {
           const Warn = EARLY_BUCKET_ICONS[bucket.key];
+          /* Cả thẻ là một nút: bấm chỗ nào trên thẻ cũng lọc mức sớm này, không phải nhắm
+             đúng vào nhãn nhỏ như trước. Đang lọc riêng một mã M trong thẻ thì bấm thẻ là
+             quay về lọc cả mức — chỉ khi thẻ đã là lựa chọn duy nhất thì bấm mới bỏ lọc,
+             tránh việc bấm thẻ lại nhảy ra toàn bộ danh sách. */
+          const onBucket = () => {
+            if (pick.bucket === bucket.key && !pick.mat) {
+              onPick({ mat: '', bucket: '' });
+              return;
+            }
+            onPick({ mat: '', bucket: bucket.key });
+          };
           return (
           <article
             className="db-early-bcard"
             data-bucket={bucket.key}
-            data-on={pick.bucket === bucket.key && !pick.mat ? 'true' : undefined}
+            data-on={pick.bucket === bucket.key ? 'true' : undefined}
             key={bucket.key}
+            role="button"
+            tabIndex={0}
+            aria-pressed={pick.bucket === bucket.key && !pick.mat}
+            title={`${t(`db.early.bucket.${bucket.key}`)} · ${formatNumber(bucket.lots)} ${t('db.unit.lot')} · ${formatUsd(bucket.amount)}`}
+            onClick={onBucket}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') {
+                event.preventDefault();
+                onBucket();
+              }
+            }}
           >
-            {/* Icon cảnh báo ở góc phải trên, cùng thang với biểu đồ tồn kho. */}
-            {Warn ? <Warn size={17} className="db-early-warn" aria-hidden="true" /> : null}
-            <button
-              type="button"
-              className="db-early-bt"
-              onClick={() => onPick({ mat: '', bucket: pick.bucket === bucket.key ? '' : bucket.key })}
-              title={`${t(`db.early.bucket.${bucket.key}`)} · ${formatNumber(bucket.lots)} ${t('db.unit.lot')} · ${formatUsd(bucket.amount)}`}
-            >
+            {/* Huy hiệu cảnh báo góc phải trên: nền nhạt cùng tông mức, viền mảnh — nhìn như
+                một nhãn được thiết kế chứ không phải icon rời. */}
+            <span className="db-early-ico" aria-hidden="true">
+              {Warn ? <Warn size={12} strokeWidth={2.5} /> : null}
+            </span>
+            <span className="db-early-bt">
               {t(`db.early.bucket.${bucket.key}`)}
-            </button>
+            </span>
             <div className="db-early-big">
               <b>{metric === 'usd' ? formatUsd(bucket.amount) : formatNumber(bucket.lots)}</b>
               {metric === 'lots' && <i>{t('db.unit.lot')}</i>}
@@ -612,9 +632,13 @@ function EarlyChart({ panel, pick, onPick }) {
                         className="db-early-gpill"
                         data-on={isCellOn(mat, bucket.key) ? 'true' : undefined}
                         data-zero={value ? undefined : 'true'}
-                        onClick={() => onPick(isCellOn(mat, bucket.key)
-                          ? { mat: '', bucket: '' }
-                          : { mat, bucket: bucket.key })}
+                        onClick={(event) => {
+                          /* Bấm viên mã M thì chỉ lọc mã đó, không kích hoạt lọc cả thẻ. */
+                          event.stopPropagation();
+                          onPick(isCellOn(mat, bucket.key)
+                            ? { mat: '', bucket: '' }
+                            : { mat, bucket: bucket.key });
+                        }}
                         title={`${mat} · ${t(`db.early.bucket.${bucket.key}`)} · ${formatNumber(cell.lots)} ${t('db.unit.lot')} · ${formatUsd(cell.amount)}`}
                       >
                         <span>{mat}</span>
@@ -1072,9 +1096,11 @@ function KpiDetailPanel({ kind, onClose }) {
           {state.totalAmount > 0 && (
             <span className="db-kpi-sum">{formatUsd(state.totalAmount)}</span>
           )}
-          <button type="button" className="db-kpi-close" onClick={onClose} title={t('db.kpi.close')}>
-            <X size={13} />
-          </button>
+          <span className="db-kpi-head-end">
+            <button type="button" className="db-kpi-close" onClick={onClose} title={t('db.kpi.close')}>
+              <X size={13} />
+            </button>
+          </span>
         </header>
         {kind === 'early' && state.panel && (
           <EarlyChart panel={state.panel} pick={pick} onPick={togglePick} />
@@ -1486,9 +1512,11 @@ function FailKpiPanel({ onClose }) {
           <span className="db-kpi-total">
             {state.loading && !data ? '…' : formatNumber(data?.total ?? 0)} {t('db.kpi.count')}
           </span>
-          <button type="button" className="db-kpi-close" onClick={onClose} title={t('db.kpi.close')}>
-            <X size={13} />
-          </button>
+          <span className="db-kpi-head-end">
+            <button type="button" className="db-kpi-close" onClick={onClose} title={t('db.kpi.close')}>
+              <X size={13} />
+            </button>
+          </span>
         </header>
 
         <div className="db-fail-top">

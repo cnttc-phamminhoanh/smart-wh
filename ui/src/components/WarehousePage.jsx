@@ -7,7 +7,7 @@ import {
 import { api } from '../api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import useAutoRefresh from '../lib/useAutoRefresh.js';
-import { formatDate, formatNumber } from '../lib/format.js';
+import { formatDate, formatNumber, formatUsd } from '../lib/format.js';
 import RequestInboundModal from './RequestInboundModal.jsx';
 import SettingsModal from './SettingsModal.jsx';
 import ShelfMoveModal from './ShelfMoveModal.jsx';
@@ -59,15 +59,18 @@ const RackBody = memo(function RackBody({
   const perLayer = useMemo(() => layers.reduce((max, layer) => (
     Math.max(max, own.filter((cell) => cell.layer === layer).length)
   ), 1), [layers, own]);
+  /** Số ô mỗi hàng: dãy khai báo `perRow` (kho F7: 20 ô bày thành 2 hàng 10 ô) thì theo khai báo. */
+  const perRow = rack.perRow ? Math.min(rack.perRow, perLayer) : perLayer;
   /* Ô vừa xếp xong trên trang kho — khoanh sáng cho dễ nhìn ra. */
   const flashSet = useMemo(() => new Set(flashLocs ?? []), [flashLocs]);
   return (
     <>
       {layers.map((layer) => (
-        /* mirror = soi gương cả hàng (nhãn tầng sang phải) theo LÀN, không theo hướng đánh số ô */
-        <div className="wp-row" key={layer} data-rtl={mirror}>
-          <span className="wp-lv">{t('wh.layerShort', { n: layer })}</span>
-          <div className="wp-slots" style={{ '--n': perLayer }}>
+        /* mirror = soi gương cả hàng (nhãn tầng sang phải) theo LÀN, không theo hướng đánh số ô.
+           Dãy chỉ có một tầng (kho F7) thì không in nhãn tầng nữa — đằng nào cũng chỉ một hàng. */
+        <div className="wp-row" key={layer} data-rtl={mirror} data-single={layers.length === 1}>
+          {layers.length > 1 && <span className="wp-lv">{t('wh.layerShort', { n: layer })}</span>}
+          <div className="wp-slots" style={{ '--n': perRow }}>
             {own.filter((cell) => cell.layer === layer).slice().sort((a, b) => (
               rtl ? b.slot - a.slot : a.slot - b.slot
             )).map((cell) => {
@@ -295,20 +298,26 @@ const SlotDrawer = memo(function SlotDrawer({
                 <span className="whd-matname" title={entry.mat_name}>{entry.mat_name}</span>
               </div>
 
-              {/* Hàng 1: số lượng đặt · số lượng trên ô · trạng thái kiểm của PO */}
+              {/* Hàng 1: số lượng đặt · số lượng trên ô · giá trị tiền · trạng thái kiểm của PO */}
               <div className="whd-chips">
-                {entry.po_qty != null && (
-                  <span className="whd-chip">
-                    <em>{t('wh.poQty')}</em>
-                    {formatNumber(entry.po_qty)} {entry.po_unit || entry.unit}
-                  </span>
-                )}
+                {/* Luôn hiện ô "số lượng đặt": PO thuộc loại đơn chưa có trong pur_order2
+                    thì ghi "–" để người xem biết là thiếu dữ liệu, không phải bị ẩn. */}
+                <span className="whd-chip">
+                  <em>{t('wh.poQty')}</em>
+                  {entry.po_qty == null
+                    ? '–'
+                    : `${formatNumber(entry.po_qty)} ${entry.po_unit || entry.unit}`}
+                </span>
                 {entry.qty != null && (
                   <span className="whd-chip is-slot">
                     <em>{t('wh.qtyInSlot')}</em>
                     {formatNumber(entry.qty)} {entry.unit}
                   </span>
                 )}
+                <span className="whd-chip is-amt" title={t('wh.amtHint')}>
+                  <em>{t('wh.amt')}</em>
+                  {entry.usd_amt ? formatUsd(entry.usd_amt) : '–'}
+                </span>
                 {entry.inspect_state && (
                   <span
                     className="wh-inspect"
@@ -415,6 +424,20 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
   const [movePick, setMovePick] = useState(null);
   /** Mở hộp Cài đặt → Dãy kệ (khi hộp thoại chuyển ô báo chưa chọn dãy nào). */
   const [rackSettings, setRackSettings] = useState(false);
+  /**
+   * Dãy kệ của tôi, tải sẵn MỘT lần cho mỗi kho.
+   * Hộp thoại "Chuyển ô kệ" cần danh sách này để dựng sơ đồ; tải sẵn ở đây thì mở hộp
+   * là thấy đủ ô ngay, không phải hiện "đang tải" rồi giật một cái khi dữ liệu về.
+   */
+  const [myRacks, setMyRacks] = useState(null);
+  /** Chỉ đổi state khi danh sách thật sự khác — tránh vẽ lại cả trang kho vô ích. */
+  const applyMyRacks = useCallback((next) => {
+    setMyRacks((prev) => {
+      const list = Array.isArray(next) ? next : [];
+      if (Array.isArray(prev) && prev.length === list.length && prev.every((v, i) => v === list[i])) return prev;
+      return list;
+    });
+  }, []);
   const planRef = useRef(null);
   /** Sơ đồ kho nào đã tải rồi — đổi tab F3/F10 qua lại thì hiện ngay, không phải chờ. */
   const cacheRef = useRef(new Map());
@@ -456,6 +479,23 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
   useEffect(() => {
     if (data?.warehouse && wh && data.warehouse !== wh) setTick((value) => value + 1);
   }, [data, wh]);
+
+  /* Dãy kệ của tôi: tải sẵn cùng lúc với sơ đồ kho để hộp thoại chuyển ô mở ra là đủ dữ liệu. */
+  useEffect(() => {
+    let alive = true;
+    const controller = new AbortController();
+    api.myRacks(wh, controller.signal)
+      .then((result) => {
+        if (alive) applyMyRacks(result?.racks);
+      })
+      .catch(() => {
+        if (alive) applyMyRacks([]);
+      });
+    return () => {
+      alive = false;
+      controller.abort();
+    };
+  }, [wh, tick, applyMyRacks]);
 
   /** Tải sẵn kho còn lại để lần đầu bấm sang tab kia cũng không phải chờ. */
   useEffect(() => {
@@ -772,7 +812,12 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
     if (!entry?.key || !fromLoc) return;
     setMovePick({ entry, from: fromLoc });
     setOpenLoc('');
-  }, []);
+    /* Cập nhật ngầm danh sách dãy của tôi (phòng khi vừa đổi cấu hình kệ).
+       Hộp thoại đã có sẵn bản cũ nên vẫn mở đủ ô ngay, không phải chờ. */
+    api.myRacks(wh)
+      .then((result) => applyMyRacks(result?.racks))
+      .catch(() => {});
+  }, [wh, applyMyRacks]);
 
   /** Dời xong: cập nhật sơ đồ, khoanh ô mới rồi mở ngăn kéo ô đó. */
   const movedDone = useCallback((result, toLoc) => {
@@ -1191,6 +1236,7 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
           fromLoc={movePick.from}
           wh={wh}
           layout={data}
+          racks={myRacks}
           onClose={() => setMovePick(null)}
           onMoved={movedDone}
           onConfigureRacks={() => {

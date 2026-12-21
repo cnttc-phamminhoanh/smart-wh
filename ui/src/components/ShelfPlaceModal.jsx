@@ -883,6 +883,8 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
     const used = own.filter((cell) => (slots[cell.loc]?.length ?? 0) > 0).length;
     const layers = [...new Set(own.map((cell) => cell.layer))].sort((a, b) => a - b);
     const perLayer = layers.reduce((max, layer) => Math.max(max, own.filter((cell) => cell.layer === layer).length), 1);
+    /** Số ô mỗi hàng: dãy khai báo `perRow` (kho F7: 20 ô thành 2 hàng 10 ô) thì theo khai báo. */
+    const perRow = rack.perRow ? Math.min(rack.perRow, perLayer) : perLayer;
     const pickedHere = own.filter((cell) => picked.includes(cell.loc)).length;
     /**
      * `rtl` = hướng đánh số ô bên trong kệ (theo dữ liệu `dir`).
@@ -905,9 +907,10 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
         {isOpen && (
           <div className="wp-rack-body">
             {layers.map((layer) => (
-              <div className="wp-row" key={layer} data-rtl={mirror}>
-                <span className="wp-lv">{t('wh.layerShort', { n: layer })}</span>
-                <div className="wp-slots" style={{ '--n': perLayer }}>
+              /* Dãy một tầng (kho F7) thì bỏ nhãn tầng, để ô rộng hơn. */
+              <div className="wp-row" key={layer} data-rtl={mirror} data-single={layers.length === 1}>
+                {layers.length > 1 && <span className="wp-lv">{t('wh.layerShort', { n: layer })}</span>}
+                <div className="wp-slots" style={{ '--n': perRow }}>
                   {own.filter((cell) => cell.layer === layer).slice().sort((a, b) => (
                     rtl ? b.slot - a.slot : a.slot - b.slot
                   )).map((cell) => {
