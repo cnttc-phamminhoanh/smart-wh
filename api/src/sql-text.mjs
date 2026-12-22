@@ -287,7 +287,9 @@ BEGIN CATCH
   /* Không truy vấn được danh mục giải pháp: cột "Lý do tồn" của kho 154 để trống. */
 END CATCH
 
-/* 1. Tồn kho 101 + 122 + 154, chỉ NPL M1–M6. */
+/* 1. Tồn kho 101 + 122 + 154, mọi nhóm hàng (M1–M6, J4, RI…).
+   Bảng "Chi tiết tồn kho" và thẻ "Tổng giá trị tồn kho" lấy đúng tập này, nên hai số luôn khớp;
+   các thẻ/biểu đồ khác vẫn tự lọc M1–M6 theo câu SQL riêng của chúng. */
 SELECT st.st_no, st.cust_style, st.made_lot, st.goods_type_desc, st.goods_no, st.goods_name,
        st.end_qty, st.end_usd, st.unit_no, st.made_lot_date,
        CASE
@@ -299,7 +301,7 @@ SELECT st.st_no, st.cust_style, st.made_lot, st.goods_type_desc, st.goods_no, st
        CAST(N'' AS nvarchar(400)) AS reason_dl
 INTO #stock
 FROM bi_stock st WITH (NOLOCK)
-WHERE st.st_no IN ('101','122','154') AND st.end_qty > 0 AND st.goods_no LIKE 'M[1-6]%';
+WHERE st.st_no IN ('101','122','154') AND st.end_qty > 0;
 
 /* Lý do tồn của kho 154 = giải pháp xử lý trên phiếu thông báo mua hàng (bảng #sol ở trên). */
 UPDATE s SET s.reason_dl = LTRIM(RTRIM(ISNULL(sol.solution, N'')))

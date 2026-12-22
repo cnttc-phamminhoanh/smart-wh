@@ -32,6 +32,7 @@ import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
 import { warmReceipts, refreshReceipts } from './dashboard-receipts.mjs';
 import { warmStock, refreshStock } from './dashboard-stock.mjs';
 import { getFailPanel, getKpiDetail, getKpiSummary } from './kpi.mjs';
+import { loadInboundBoard } from './scm-notice.mjs';
 import { lotsOfPo } from './po-lots.mjs';
 
 /**
@@ -690,6 +691,19 @@ setTimeout(() => { if (sqlData()) warmReceipts(); }, 6000);
 /* Nạp trước "Chi tiết tồn kho" + "Giá trị tồn kho theo năm" từ máy chủ BI — chạy sau
    cùng cho khỏi tranh đường truy vấn nặng của hai việc trên lúc máy chủ vừa bật. */
 setTimeout(() => { if (useBiDatabase) warmStock(); }, 8000);
+
+/**
+ * "Luồng nhập kho" — phiếu đang chờ kiểm (IQC) và đã kiểm chờ nhập (Kho) ở kho 102.
+ * Không nhớ đệm lâu: nhìn là thấy tình hình hiện tại, mỗi lần mở hộp gọi lại ERP
+ * (2 câu truy vấn nhẹ, có TOP nên không quét cả bảng).
+ */
+apiRouter.get('/inbound-board', async (req, res, next) => {
+  try {
+    res.json(await loadInboundBoard());
+  } catch (err) {
+    next(err);
+  }
+});
 
 /** Bảng chi tiết mở ra khi bấm một thẻ KPI (tồn kho / giao sớm / tồn > 1 tháng / sắp về). */
 apiRouter.get('/dashboard/kpi/detail', async (req, res, next) => {

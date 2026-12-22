@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
-import { ScanLine } from 'lucide-react';
 
 import { api } from './api.js';
 import { shelfKeyOf } from './lib/shelf.js';
@@ -71,12 +69,6 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
      tiếp theo sẽ xếp vào đúng ô này thay vì để hệ thống tự gợi ý. */
   const [scanOpen, setScanOpen] = useState(false);
   const [targetLoc, setTargetLoc] = useState(null);
-  /* Nút quét mã nằm trên thanh tiêu đề (cạnh nút đổi ngôn ngữ) cho dễ thấy:
-     header có sẵn một ô trống để trang tự cắm nút của mình vào. */
-  const [actionSlot, setActionSlot] = useState(null);
-  useEffect(() => {
-    setActionSlot(document.getElementById('swh-header-slot'));
-  }, []);
   /* Sau khi xếp hàng xong: chuyển sang sơ đồ kho và mở đúng ô vừa xếp để đặt mức đầy. */
   const [focus, setFocus] = useState(null);
   const [view, setView] = useState('db');
@@ -437,6 +429,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
           onOpenGroups={() => setSettings('groups')}
           onOpenRacks={() => setSettings('racks')}
           onChangePassword={() => setPasswordOpen(true)}
+          onScan={() => setScanOpen(true)}
           onPickLang={savePrimaryLang}
           onToggleDataMode={toggleDataMode}
           dataModeBusy={dataModeBusy}
@@ -444,23 +437,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
           onLogout={onLogout}
         />
 
-        {/* Quét mã ô kệ: nút nằm trên header ngay trước nút đổi ngôn ngữ để vừa mở tab là thấy.
-            Chỉ trang Danh sách PO mới cắm nút này; tài khoản chỉ xem thì không có. */}
-        {actionSlot && view === 'list' && user?.role !== 'guest' && createPortal(
-          <div className="db-head-actions">
-            <button
-              type="button"
-              className="view-toggle qscan-open"
-              onClick={() => setScanOpen(true)}
-              title={t('scan.buttonTip')}
-            >
-              <ScanLine size={15} />
-              <span className="qscan-lbl-full">{t('scan.buttonFull')}</span>
-              <span className="qscan-lbl-short">{t('scan.button')}</span>
-            </button>
-          </div>,
-          actionSlot,
-        )}
+        {/* Nút quét mã đã chuyển vào AppHeader để hiện ở mọi tab; hộp quét vẫn nằm ở đây. */}
 
         <div className="app-view" hidden={view !== 'list'}>
           <FilterBar
@@ -508,7 +485,6 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
             onShelfRemove={removeFromShelf}
             onClearSelection={clearSelection}
             onToggleShelfMode={toggleShelfMode}
-            onScan={() => setScanOpen(true)}
             targetLoc={targetLoc}
             onClearTarget={() => setTargetLoc(null)}
             readOnly={user?.role === 'guest'}

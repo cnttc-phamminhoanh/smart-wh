@@ -172,6 +172,8 @@ export const api = {
   },
   /* Thẻ lô hàng lỗi: kế hoạch xử lý + cảnh báo tuổi tồn + danh sách chi tiết (kho 154). */
   failPanel: (signal) => request('/api/dashboard/kpi/fail', { signal }),
+  /* Hộp "Luồng nhập kho": phiếu chờ kiểm (IQC) + phiếu đã kiểm chờ nhập ở kho 102. */
+  inboundBoard: (signal) => request('/api/inbound-board', { signal }),
   /* Tải Excel bảng chi tiết lô lỗi đúng bộ lọc đang xem (giải pháp / nhóm tuổi / từ khoá). */
   failExportUrl: (params) => `/api/dashboard/kpi/fail/export${toQuery({
     plan: params?.plan || undefined,

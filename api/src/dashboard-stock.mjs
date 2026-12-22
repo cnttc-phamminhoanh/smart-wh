@@ -224,7 +224,8 @@ export const warmStock = () => refreshStock().catch(() => {});
 
 /** Toàn bộ lô tồn kho 101 và 122 (mọi nhóm hàng, 4 năm gần nhất) — dùng cho bảng chi tiết của
  *  2 thẻ "tổng giá trị tồn kho" và "tồn hơn 1 tháng" để tổng bảng khớp số trên thẻ.
- *  Bảng chi tiết tồn kho của dashboard vẫn dùng bản lọc M1–M6 ở trên. */
+ *  Bảng "Chi tiết tồn kho" của dashboard dùng getStockSummary ở trên; bảng đó nay cũng gồm
+ *  mọi nhóm hàng của kho 101 + 122 + 154 (không còn lọc riêng M1–M6). */
 let allCache = { at: 0, rows: null, running: null, failAt: 0, error: null };
 
 export const getAllStockRows = async ({ timeoutMs = 8000 } = {}) => {

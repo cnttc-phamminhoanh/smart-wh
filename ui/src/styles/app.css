@@ -435,6 +435,7 @@
   }
 }
 .lang-switch {
+  position:relative;
   display:inline-flex;
   align-items:center;
   gap:2px;
@@ -460,10 +461,54 @@
 .lang-switch button:hover {
   color:var(--brand-ink);
 }
+/* Chữ viết tắt VI / EN / 中 hiện màu tím cho sinh động, không để xám. */
+.lang-switch .lang-row button {
+  color:var(--violet-ink);
+}
 .lang-switch button[data-active=true] {
   background:var(--grad-brand);
   color:#fff;
 }
+/* --- Bản gọn cho điện thoại: một nút hiện ngôn ngữ đang xem, bấm mở menu --- */
+.lang-compact { display:none; }
+.lang-menu {
+  position:absolute;
+  top:calc(100% + 6px);
+  right:0;
+  z-index:60;
+  min-width:158px;
+  padding:6px;
+  display:flex;
+  flex-direction:column;
+  gap:2px;
+  border-radius:12px;
+  background:#fff;
+  border:1px solid var(--line);
+  box-shadow:0 18px 40px -26px #3a2a5e;
+}
+.lang-menu button {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  width:100%;
+  height:30px;
+  padding:0 8px;
+  border:0;
+  border-radius:8px;
+  background:none;
+  color:#3c3152;
+  font-family:inherit;
+  font-size:12px;
+  font-weight:700;
+  text-align:left;
+  cursor:pointer;
+}
+.lang-menu button:hover { background:#f7f3ff; }
+.lang-menu button[data-active=true] { background:#f4f0ff; color:#5b3fb0; }
+/* Viết tắt ngôn ngữ trong menu hiện màu hồng thương hiệu. */
+.lang-menu-short { width:22px; flex:none; font-weight:800; color:var(--brand-ink); }
+.lang-menu button[data-active=true] .lang-menu-short { color:var(--violet-ink); }
+.lang-menu-label { flex:1 1 auto; white-space:nowrap; }
 .mode-badge {
   display:inline-flex;
   align-items:center;
@@ -534,7 +579,7 @@
   white-space:nowrap;
 }
 .filter-card {
-  padding:11px 14px 9px;
+  padding:9px 12px 8px;
   position:relative;
   z-index:5;
 }
@@ -557,21 +602,23 @@
   flex:1 1 auto;
   min-width:0;
 }
+/* Ô tìm kiếm của danh sách PO: gọn lại (38px, bo góc 12) cho cân với các thẻ bên dưới,
+   không còn khối cao 44px chạy hết chiều ngang trông nặng nề. */
 .search-box {
   display:flex;
   align-items:center;
-  gap:6px;
+  gap:5px;
   position:relative;
-  height:44px;
-  padding:0 6px 0 14px;
-  border-radius:14px;
-  border:1.5px solid var(--line-strong);
+  height:38px;
+  padding:0 5px 0 12px;
+  border-radius:12px;
+  border:1.4px solid var(--line-strong);
   background:#fff;
   transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;
 }
 .search-box:focus-within {
   border-color:#ffb0cb;
-  box-shadow:0 0 0 4px #ff8fb129;
+  box-shadow:0 0 0 3px #ff8fb124;
 }
 .search-box[data-active=true] {
   border-color:#ffc2d8;
@@ -579,8 +626,8 @@
 }
 .search-box .search-icon {
   color:#c6b9d6;
-  width:18px;
-  height:18px;
+  width:16px;
+  height:16px;
   flex:none;
 }
 .search-input {
@@ -590,7 +637,7 @@
   padding:0;
   border:none;
   background:transparent;
-  font-size:13.5px;
+  font-size:13px;
   color:var(--ink);
 }
 .search-input::placeholder {
@@ -604,8 +651,8 @@
 }
 .search-clear {
   flex:none;
-  width:26px;
-  height:26px;
+  width:24px;
+  height:24px;
   display:grid;
   place-items:center;
   padding:0;
@@ -613,7 +660,7 @@
   border-radius:999px;
   background:#f6f1fa;
   color:#a99cb8;
-  font-size:12.5px;
+  font-size:12px;
   font-weight:800;
   cursor:pointer;
   transition:background .15s ease,color .15s ease;
@@ -624,8 +671,8 @@
 }
 .search-help {
   flex:none;
-  width:30px;
-  height:30px;
+  width:26px;
+  height:26px;
   display:grid;
   place-items:center;
   padding:0;
@@ -633,7 +680,7 @@
   border-radius:999px;
   background:#fdfbff;
   color:var(--muted);
-  font-size:12.5px;
+  font-size:11.5px;
   font-weight:800;
   cursor:pointer;
   transition:background .15s ease,color .15s ease,border-color .15s ease;
@@ -648,23 +695,23 @@
   display:inline-flex;
   align-items:center;
   gap:6px;
-  height:44px;
-  padding:0 18px;
+  height:38px;
+  padding:0 16px;
   border:none;
-  border-radius:14px;
+  border-radius:12px;
   background:var(--grad-brand);
   color:#fff;
-  font-size:13px;
+  font-size:12.5px;
   font-weight:800;
   letter-spacing:.01em;
   white-space:nowrap;
   cursor:pointer;
-  box-shadow:0 10px 20px -12px #ff7aa8f2;
+  box-shadow:0 8px 16px -11px #ff7aa8f2;
   transition:transform .16s ease,box-shadow .16s ease,opacity .16s ease;
 }
 .search-go:hover:not(:disabled) {
   transform:translateY(-1px);
-  box-shadow:0 12px 22px -10px #ff7aa8;
+  box-shadow:0 10px 18px -10px #ff7aa8;
 }
 .search-go:disabled {
   opacity:.6;
@@ -6768,6 +6815,8 @@ button.pk-date:hover {
   border-radius:7px;
   background:#f7fcf9;
   overflow:hidden;
+  cursor:pointer;
+  transition:border-color .15s ease, background .15s ease;
 }
 .db-slot-group .db-slot-chip {
   border:0;
@@ -6776,6 +6825,13 @@ button.pk-date:hover {
 }
 .db-slot-group .db-slot-chip+.db-slot-chip {
   border-left:1px solid #e2f1e8;
+}
+/* Nhóm chip bấm được: đổi viền + nền khi rê chuột / bấm phím, thấy rõ là mở được hộp. */
+.db-slot-group:hover,
+.db-slot-group:focus-visible {
+  border-color:#b9e0c9;
+  background:#f0faf4;
+  outline:none;
 }
 /* Kho gần kín (còn ≤5% ô trống): chip chuyển sang tông cảnh báo. */
 .db-slot-chip[data-tight=true] {
@@ -9108,24 +9164,27 @@ button.pk-date:hover {
 .db-search input::placeholder {
   color:var(--faint);
 }
-/* Lọc theo kho ở bảng "Chi tiết tồn kho": một khung liền, các nút ngăn bằng vạch dọc,
-   nằm ngay bên trái ô tìm kiếm. */
+/* Lọc theo kho ở bảng "Chi tiết tồn kho": một khung liền, các lựa chọn là viên thuốc
+   rời nhau (không kẻ vạch ngăn cách), lựa chọn đang chọn mới có viền. */
 .db-wh-filter {
   display:inline-flex;
-  align-items:stretch;
+  align-items:center;
+  gap:2px;
   height:27px;
+  padding:2px;
   border-radius:999px;
   border:1px solid var(--line);
   background:#faf7ff;
-  overflow:hidden;
 }
 .db-wh-chip {
   display:inline-flex;
   align-items:center;
   justify-content:center;
-  min-width:34px;
-  padding:0 9px;
+  align-self:stretch;
+  min-width:32px;
+  padding:0 8px;
   border:0;
+  border-radius:999px;
   background:transparent;
   font-family:inherit;
   font-size:10px;
@@ -9135,9 +9194,6 @@ button.pk-date:hover {
   cursor:pointer;
   transition:background .14s ease,color .14s ease;
 }
-.db-wh-chip+.db-wh-chip {
-  border-left:1px solid #ece4f7;
-}
 .db-wh-chip:hover {
   background:#fff;
   color:var(--violet-ink);
@@ -9146,7 +9202,6 @@ button.pk-date:hover {
   background:#fff;
   color:var(--brand-ink);
   box-shadow:inset 0 0 0 1.6px #cdb2f5;
-  border-radius:999px;
 }
 
 .db-detail-body {
@@ -12151,10 +12206,10 @@ button.pk-date:hover {
 
 /* Ô tìm kiếm + nút "Tìm": màn hình hẹp thì thu gọn đệm, không xuống dòng. */
 @media (max-width:560px) {
-  .filter-card { padding:9px 10px 7px; }
-  .search-box { height:42px; padding:0 4px 0 11px; border-radius:12px; }
+  .filter-card { padding:8px 9px 7px; }
+  .search-box { height:38px; padding:0 4px 0 10px; border-radius:11px; }
   .search-input { font-size:12.5px; }
-  .search-go { height:42px; padding:0 13px; gap:5px; border-radius:12px; font-size:12px; }
+  .search-go { height:38px; padding:0 12px; gap:5px; border-radius:11px; font-size:12px; }
 }
 
 /* ============================================================
@@ -13237,7 +13292,7 @@ button.pk-date:hover {
 .view-toggle.qscan-open:active { transform:translateY(0); }
 
 /* Nút quét mã nằm trên header (cạnh nút đổi ngôn ngữ): dùng cỡ nhỏ cho vừa thanh tiêu đề. */
-.header-slot .view-toggle.qscan-open {
+.header-right .view-toggle.qscan-open {
   height:26px;
   min-height:26px;
   padding:0 10px 0 8px;
@@ -13259,33 +13314,162 @@ button.pk-date:hover {
   .header-slot .scan-chip > svg { display:none; }
 }
 
-/* Header hẹp: đổi sang nhãn ngắn "Quét mã" để nút không chồng lên thanh tab ở giữa. */
+/* Header hẹp: nút chỉ còn icon cho khỏi chồng lên thanh tab ở giữa.
+   Ngoại lệ: trang không cắm nút riêng vào ô trống của header (Danh sách PO, Sơ đồ kho…)
+   thì còn chỗ, hiện lại nhãn ngắn "Quét mã" cho dễ thấy. */
 .qscan-lbl-short { display:none; }
-@media (max-width: 1420px) {
+@media (max-width: 1600px) {
   .qscan-lbl-full { display:none; }
-  .qscan-lbl-short { display:inline; }
+  .header-right .view-toggle.qscan-open { width:30px; padding:0; justify-content:center; }
+}
+/* Đủ chỗ (máy tính) mà trang không cắm nút riêng vào ô trống của header thì hiện lại
+   nhãn ngắn "Quét mã" cho dễ thấy; nơi chật thì giữ icon. */
+@media (min-width: 1025px) and (max-width: 1600px) {
+  .header-right:has(.header-slot:empty) .view-toggle.qscan-open {
+    width:auto;
+    padding:0 10px 0 8px;
+  }
+  .header-right:has(.header-slot:empty) .qscan-lbl-short { display:inline; }
 }
 /* Điện thoại: chỉ còn icon cho khỏi tràn header. */
 @media (max-width: 560px) {
-  .header-slot .qscan-lbl-short { display:none; }
-  .header-slot .view-toggle.qscan-open { width:28px; padding:0; justify-content:center; }
+  .header-right .qscan-lbl-short { display:none; }
+  .header-right .view-toggle.qscan-open { width:28px; padding:0; justify-content:center; }
 }
 
 /* Dưới 1320px thanh tab đã chạm tới nút: thu nút về đúng icon, chữ nằm trong tooltip. */
 @media (max-width: 1320px) {
-  .header-slot .qscan-lbl-short { display:none; }
-  .header-slot .view-toggle.qscan-open { width:30px; padding:0; justify-content:center; }
+  .header-right .qscan-lbl-short { display:none; }
+  .header-right .view-toggle.qscan-open { width:30px; padding:0; justify-content:center; }
 }
 
-/* Nút quét mã luôn nằm trên header, ngay cạnh nút đổi ngôn ngữ ở MỌI bề rộng.
-   Trước đây dưới 560px nút bị ẩn ở header rồi hiện lại trong bảng nên người dùng
-   thấy nó "nhảy chỗ"; bản trong bảng giờ bỏ hẳn để không có hai nút trùng nhau. */
-.qscan-inline { display:none !important; }
-/* Chip ô đích bản dành cho điện thoại: chỉ hiện khi thanh lọc đã xuống dòng. */
-.scan-chip-m { display:none; }
+/* ============================================================
+   Điện thoại: gói thanh công cụ bảng PO và dải thẻ thống kê lại
+   ============================================================ */
+/* Hai nút điều khiển chỉ dùng trên điện thoại → màn rộng ẩn đi. */
+.th-opts,
+.stats-toggle { display:none; }
+/* Cụm chip lọc: trên máy tính trải phẳng y như trước (display:contents = không tạo hộp). */
+.title-chips { display:contents; }
+
+/* Hộp nhắc khi điện thoại không mở được máy ảnh (trang chạy http). */
+.qscan-phone {
+  margin-top:10px;
+  padding:10px 12px;
+  border-radius:12px;
+  border:1px solid #f2d9b0;
+  background:#fff8ec;
+  color:#7a5320;
+}
+.qscan-phone strong { display:block; font-size:12.5px; font-weight:800; color:#8a5b12; }
+.qscan-phone p { margin:5px 0 0; font-size:12px; line-height:1.5; color:#7a5320; }
+/* Máy ảnh bị chặn thì bỏ khung đen rỗng, dồn chỗ cho phần hướng dẫn + ô nhập tay. */
+.qscan[data-phase="blocked"] .qscan-cam { display:none; }
+.qscan[data-phase="blocked"] .qscan-phone { margin-top:0; }
+
+@media (max-width: 700px) {
+  /* --- Thẻ thống kê: mặc định chỉ một thẻ, mũi tên trong thẻ mới sổ ra một cột --- */
+  .stats-grid {
+    grid-template-columns:1fr;
+    gap:8px;
+  }
+  .stats-grid .stat-card:not(:first-child) { display:none; }
+  .stats-grid[data-open="true"] .stat-card:not(:first-child) { display:flex; }
+  .stats-toggle {
+    display:inline-flex;
+    align-items:center;
+    justify-content:center;
+    margin-left:auto;
+    width:28px;
+    height:28px;
+    flex:none;
+    border-radius:9px;
+    border:1px solid var(--line);
+    background:#fff;
+    color:#6b5a86;
+  }
+  .stats-toggle svg { transition:transform .16s ease; }
+  .stats-toggle svg[data-open="true"] { transform:rotate(180deg); }
+
+  /* --- Thanh công cụ bảng PO: chỉ hiện nút "Tùy chọn", bấm mới mở --- */
+  .table-head {
+    align-items:center;
+    gap:8px;
+  }
+  .th-opts {
+    display:inline-flex;
+    align-items:center;
+    gap:5px;
+    margin-left:auto;
+    height:30px;
+    padding:0 11px;
+    border-radius:10px;
+    border:1px solid var(--line);
+    background:#fff;
+    color:#4a3b6b;
+    font-size:12px;
+    font-weight:800;
+    white-space:nowrap;
+  }
+  .th-opts[data-on="true"] {
+    background:#f4f0ff;
+    border-color:#c8b6f5;
+    color:#5b3fb0;
+  }
+  /* Các chip lọc nằm trong một khối riêng: đóng thì ẩn hẳn, mở thì thành một hàng gọn. */
+  .table-head .title-chips { display:none; }
+  .table-head[data-opts="true"] .title-chips {
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap:6px;
+    order:2;
+    flex:0 0 100%;
+    margin-top:6px;
+  }
+  .table-head .table-title {
+    width:100%;
+    align-items:center;
+    /* Cho phép xuống dòng: số PO + nút Tùy chọn ở hàng 1, khối chip ở hàng 2. */
+    flex-wrap:wrap;
+    row-gap:6px;
+  }
+  .table-head .table-title > .count-pill { white-space:nowrap; flex:0 0 auto; }
+
+  /* --- Phần nút bên phải: xếp thành lưới 2 cột đều nhau, ô tìm kiếm chiếm cả hàng --- */
+  .table-head-right { display:none; }
+  .table-head[data-opts="true"] .table-head-right {
+    display:grid;
+    grid-template-columns:1fr 1fr;
+    align-items:center;
+    gap:6px;
+    width:100%;
+    margin-left:0;
+  }
+  .table-head[data-opts="true"] .tb-search {
+    grid-column:1 / -1;
+    width:100%;
+    height:34px;
+  }
+  .table-head[data-opts="true"] .table-head-right > .view-toggle {
+    width:100%;
+    height:34px;
+    justify-content:center;
+    padding:0 8px;
+  }
+  /* Nút xuất Excel chỉ có icon: cho nằm cùng hàng với các nút khác, không để trống ô. */
+  .table-head[data-opts="true"] .table-head-right > .btn-export { width:100%; }
+
+  /* --- Dashboard: thẻ KPI trên điện thoại bỏ icon cho gọn --- */
+  .db-kpi-icon { display:none; }
+}
+
 @media (max-width: 560px) {
-  .table-head h3 .scan-chip { display:none; }
-  .scan-chip-m { display:inline-flex; }
+  /* Ô đích (nằm ngoài khối chip) tự xuống hàng riêng cho khỏi chen với số PO + nút Tùy chọn. */
+  .table-head .table-title > .scan-chip {
+    flex:1 1 100%;
+    width:max-content;
+  }
 }
 
 
@@ -13579,12 +13763,12 @@ button.pk-date:hover {
     flex-wrap:wrap;
     /* Điện thoại: chip có thể rơi xuống 2 dòng nên bỏ chiều cao cố định. */
     height:auto;
+    /* Canh trái, chip giữ đúng bề ngang của chữ: chip F3 không bị kéo dài trống. */
+    justify-content:flex-start;
   }
-  /* Rơi xuống dòng thì chia đều bề ngang cho kín khung, không để trống một bên. */
   .db-slot-chip {
-    flex:1 1 auto;
-    justify-content:center;
-    padding:2px 5px;
+    flex:0 0 auto;
+    padding:2px 6px;
   }
   .db-slot-chip em {
     font-size:8.6px;
@@ -13656,7 +13840,22 @@ button.pk-date:hover {
   }
 }
 
-/* ---------- Header tren dien thoai: van MOT hang duy nhat ----------
+/* ---------- Tablet / laptop hẹp: thanh tab về dòng chảy bình thường ----------
+   Ở bề rộng này cum nút bên phải (ngôn ngữ, quét mã, thông báo, tài khoản) đã dài,
+   thanh tab canh giữa tuyệt đối sẽ đè lên nó. Cho tab nằm trong dòng chảy thì trình duyệt
+   tự chia chỗ, không bao giờ chồng nhau. */
+@media(min-width:701px) and (max-width:1330px) {
+  .app-tabs {
+    position:static;
+    left:auto;
+    transform:none;
+    margin:0 auto;
+    flex:0 1 auto;
+    min-width:0;
+  }
+}
+
+/* ---------- Header trên điện thoại: vẫn MỘT hàng duy nhất ----------
    Thanh tab khong con canh giua tuyet doi (se de len nut khac khi hep) va cung khong
    bi day xuong hang duoi: chu thuong hieu da an o <=700px nen tab nam ngay sau logo,
    moi tab chi con icon, cac nut ngon ngu/quet ma/thong bao/avatar van o ben phai. */
@@ -13715,12 +13914,50 @@ button.pk-date:hover {
   }
   .header-right {
     margin-left:auto;
-    gap:5px;
+    gap:4px;
     min-width:0;
   }
-  .lang-switch button {
-    min-width:22px;
-    padding:0 4px;
+  /* Nút quét mã đứng ngay trước nút đổi ngôn ngữ: giữ nguyên cỡ icon, không cho co lại
+     (nếu co thì trên máy có thêm nút ở ô trống nó bị bóp thành một vạch). */
+  .header-right .view-toggle.qscan-open {
+    flex:0 0 auto;
+    width:26px;
+    padding:0;
+    justify-content:center;
+  }
+  /* Điện thoại: đổi ba nút VI/EN/中 thành một nút gọn cho khỏi chen chúc. */
+  .lang-switch {
+    background:none;
+    border:0;
+    padding:0;
+    gap:0;
+  }
+  .lang-switch .lang-row { display:none; }
+  .lang-switch .lang-compact {
+    display:inline-flex;
+    align-items:center;
+    gap:5px;
+    height:26px;
+    min-width:0;
+    padding:0 8px;
+    border-radius:8px;
+    border:1px solid var(--line-strong);
+    background:#fff;
+    color:#5a4a78;
+    font-size:10.5px;
+    font-weight:800;
+    letter-spacing:.02em;
+    line-height:1;
+  }
+  .lang-switch .lang-compact svg { color:#7a63a8; flex:none; }
+  /* Viết tắt ngôn ngữ hiện màu hồng cho rõ, không để chữ xám. */
+  .lang-switch .lang-compact span { color:var(--brand-ink); font-weight:900; }
+  .lang-switch[data-open="true"] .lang-compact span { color:var(--violet-ink); }
+  .lang-switch .lang-compact-caret { opacity:.7; }
+  .lang-switch[data-open="true"] .lang-compact {
+    background:#f4f0ff;
+    border-color:#c8b6f5;
+    color:#5b3fb0;
   }
   /* Ten nhan vien da an tu 1240px, tren dien thoai chi can avatar: bo mui ten cho gon. */
   .user-caret {
@@ -13751,19 +13988,29 @@ button.pk-date:hover {
     width:100%;
   }
 }
+@media(max-width:430px) {
+  /* Điện thoại nhỏ: thu mỗi nút vài pixel để hàng header vẫn vừa (không tràn ngang)
+     khi có thêm nút quét mã đứng cạnh nút đổi ngôn ngữ. */
+  .app-header { column-gap:5px; }
+  .header-right { gap:3px; }
+  .lang-switch button { min-width:17px; padding:0 2px; }
+  .notice-btn { width:28px; height:28px; border-radius:9px; }
+  .header-right .user-chip { padding:2px 3px; }
+  .header-right .avatar { width:30px; height:30px; font-size:11px; }
+  .app-tab { padding:0 4px; }
+}
 @media(max-width:360px) {
-  /* Rat hep (iPhone SE doi dau / may Android nho): thu them vai pixel de ca hang khong tran. */
   .app-header {
     column-gap:4px;
   }
   .app-tab {
-    padding:0 3px;
+    padding:0 2px;
   }
   .app-tab svg {
     width:12px;
     height:12px;
   }
-  /* May rat hep: so luong thu ve mot cham tron cho khoi tran, so cu the van xem o tab Phieu. */
+  /* Máy rất hẹp: số lượng thu về một chấm tròn cho khỏi tràn, số cụ thể vẫn xem ở tab Phiếu. */
   .app-tab-count {
     top:-1px;
     right:-1px;
@@ -13774,16 +14021,554 @@ button.pk-date:hover {
     font-size:0;
     line-height:8px;
   }
-  .lang-switch button {
-    min-width:19px;
-    padding:0 2px;
-  }
-  .notice-btn {
-    width:30px;
-    height:30px;
+  .brand-mark {
+    width:26px;
+    height:26px;
     border-radius:10px;
   }
+  .notice-btn {
+    width:26px;
+    height:26px;
+    border-radius:9px;
+  }
   .header-right {
-    gap:4px;
+    gap:3px;
+  }
+  .header-slot .wh-zbtn.is-text {
+    width:28px;
+    min-width:28px;
+  }
+  .header-right .user-chip {
+    padding:1px 2px;
+  }
+  .header-right .avatar {
+    width:28px;
+    height:28px;
+    font-size:10px;
+  }
+  /* Máy rất hẹp: nút quét mã thu thêm vài pixel nữa để cả hàng vẫn vừa. */
+  .header-right .view-toggle.qscan-open {
+    width:22px;
+  }
+}
+
+/* ============================================================
+   Hộp "Luồng nhập kho" — 4 bước + 2 bảng phiếu (mở từ nhóm chip
+   kho trên thẻ "Kệ hàng trống")
+   ============================================================ */
+.nb {
+  width:min(1080px,96vw);
+}
+.nb-head {
+  align-items:center;
+}
+.nb-head-tools {
+  margin-left:auto;
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex:none;
+}
+.nb-head-tools .btn-icon {
+  margin-left:0;
+}
+.nb-refresh {
+  height:30px;
+  padding:0 11px;
+  gap:6px;
+  border-radius:10px;
+  font-size:12px;
+}
+.nb-spin {
+  animation:nb-rotate 0.9s linear infinite;
+}
+@keyframes nb-rotate {
+  to { transform:rotate(360deg); }
+}
+
+/* --- dải 4 bước --- */
+.nb-steps {
+  position:relative;
+  display:grid;
+  grid-template-columns:repeat(4,1fr);
+  gap:4px;
+  margin:14px 18px 0;
+  padding:14px 6px 12px;
+  border-radius:16px;
+  border:1px solid #eee6f9;
+  background:linear-gradient(180deg,#faf7ff,#fdfbff);
+}
+.nb-steps::before {
+  content:'';
+  position:absolute;
+  left:12.5%;
+  right:12.5%;
+  top:31px;
+  height:2px;
+  border-radius:2px;
+  background:linear-gradient(90deg,#d9c7fb,#f6c2d6);
+}
+.nb-step {
+  position:relative;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:3px;
+  text-align:center;
+  min-width:0;
+}
+.nb-dot {
+  position:relative;
+  z-index:1;
+  width:34px;
+  height:34px;
+  border-radius:50%;
+  display:grid;
+  place-items:center;
+  font-size:13px;
+  font-weight:800;
+  color:#8d7bb5;
+  background:#fff;
+  box-shadow:inset 0 0 0 1.6px #ddd0f6;
+}
+.nb-step[data-state='done'] .nb-dot {
+  color:#6b4ea8;
+  box-shadow:inset 0 0 0 1.6px #cdb2f5;
+}
+.nb-step[data-state='now'] .nb-dot {
+  color:#fff;
+  background:linear-gradient(135deg,#f47ba6,#e0568c);
+  box-shadow:0 8px 16px -8px #e0568c73;
+}
+.nb-step-title {
+  font-size:12px;
+  font-weight:700;
+  color:var(--ink);
+  line-height:1.3;
+}
+.nb-step-sub {
+  font-size:10.5px;
+  font-style:normal;
+  color:var(--muted);
+  line-height:1.35;
+  max-width:150px;
+}
+.nb-step-count {
+  font-size:10.5px;
+  font-weight:700;
+  color:#7b5bb5;
+}
+
+/* --- tab + ô tìm --- */
+.nb-tabs {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  margin:12px 18px 0;
+}
+.nb-tab {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  height:30px;
+  padding:0 12px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:#fff;
+  font-size:12px;
+  font-weight:700;
+  color:#5d5470;
+  white-space:nowrap;
+  transition:background .15s ease, color .15s ease, border-color .15s ease;
+}
+.nb-tab i {
+  font-style:normal;
+  font-size:10.5px;
+  font-weight:700;
+  color:#8a7fa3;
+  background:#f4effc;
+  border-radius:999px;
+  padding:1px 7px;
+  line-height:1.5;
+}
+.nb-tab[data-on='true'] {
+  color:#fff;
+  border-color:transparent;
+  background:linear-gradient(135deg,#f0709e,#e0568c);
+  box-shadow:0 8px 16px -10px #e0568cb3;
+}
+.nb-tab[data-on='true'] i {
+  color:#b72d61;
+  background:#fff;
+}
+.nb-search {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  height:30px;
+  min-width:0;
+  flex:0 1 300px;
+  margin-left:auto;
+  padding:0 10px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:#fff;
+  color:#a79fb8;
+}
+.nb-search input {
+  flex:1;
+  min-width:0;
+  border:0;
+  outline:0;
+  background:transparent;
+  font:inherit;
+  font-size:12px;
+  color:var(--ink);
+}
+.nb-clear {
+  flex:none;
+  width:18px;
+  height:18px;
+  display:grid;
+  place-items:center;
+  border:0;
+  border-radius:50%;
+  background:#f1ecfa;
+  color:#7a6f95;
+}
+
+/* --- bảng --- */
+.nb-body {
+  flex:1 1 auto;
+  min-height:0;
+  display:flex;
+  flex-direction:column;
+  padding:12px 18px 0;
+}
+.nb-scroll {
+  flex:1 1 auto;
+  min-height:0;
+  overflow:auto;
+  border:1px solid var(--line);
+  border-radius:14px;
+}
+.nb-table {
+  width:100%;
+  border-collapse:separate;
+  border-spacing:0;
+  font-size:12px;
+}
+.nb-table thead th {
+  position:sticky;
+  top:0;
+  z-index:1;
+  padding:8px 10px;
+  text-align:left;
+  font-size:10.5px;
+  font-weight:700;
+  color:#6f6683;
+  white-space:nowrap;
+  background:#faf7ff;
+  border-bottom:1px solid var(--line);
+}
+.nb-table tbody td {
+  padding:7px 10px;
+  vertical-align:top;
+  border-bottom:1px solid #f3eefb;
+}
+.nb-table tbody tr:last-child td {
+  border-bottom:0;
+}
+.nb-table tbody tr:hover td {
+  background:#fcfaff;
+}
+.nb-num {
+  text-align:right;
+  white-space:nowrap;
+}
+.nb-mono {
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  font-size:11.5px;
+  color:#413a52;
+}
+.nb-mat {
+  display:block;
+  font-weight:700;
+  color:var(--ink);
+}
+.nb-mat-name {
+  display:-webkit-box;
+  -webkit-line-clamp:1;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+  max-width:300px;
+  font-size:10.5px;
+  line-height:1.4;
+  color:var(--muted);
+}
+.nb-back {
+  display:block;
+  font-size:10px;
+  color:#c2537f;
+}
+.nb-pill {
+  display:inline-flex;
+  align-items:center;
+  height:20px;
+  padding:0 9px;
+  border-radius:999px;
+  font-size:10.5px;
+  font-weight:700;
+  white-space:nowrap;
+  background:#f3eefb;
+  color:#6b5c8a;
+}
+.nb-pill[data-qc='1'] {
+  background:#eaf7ee;
+  color:#2f7a4a;
+}
+.nb-pill[data-qc='2'] {
+  background:#fdecef;
+  color:#b72d61;
+}
+.nb-pill[data-qc='3'] {
+  background:#eef4ff;
+  color:#2b4fbf;
+}
+.nb-date {
+  color:#5d5470;
+}
+.nb-empty {
+  text-align:center;
+  padding:26px 10px !important;
+  color:var(--muted);
+}
+.nb-loading {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  padding:40px 0;
+  font-size:12px;
+  color:var(--muted);
+}
+.nb-warn {
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+  padding:14px;
+  border-radius:14px;
+  border:1px solid #f7d7e0;
+  background:#fff6f8;
+  font-size:12px;
+  line-height:1.5;
+  color:#8a2f52;
+}
+.nb-warn strong {
+  display:block;
+  font-weight:700;
+}
+.nb-warn p {
+  margin:5px 0 0;
+  font-size:11.5px;
+  color:#a05d78;
+}
+.nb-warn-raw {
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  word-break:break-word;
+}
+.nb-foot {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:10px;
+  margin-top:12px;
+  padding:10px 18px;
+  border-top:1px solid var(--line);
+}
+.nb-foot-info {
+  font-size:11.5px;
+  color:var(--muted);
+}
+.nb-trunc {
+  margin-left:6px;
+  font-style:normal;
+  color:#b085c9;
+}
+.nb-pager {
+  display:flex;
+  align-items:center;
+  gap:6px;
+}
+.nb-page {
+  min-width:76px;
+  text-align:center;
+  font-size:11.5px;
+  color:#5d5470;
+}
+
+@media (max-width:900px) {
+  .nb-steps {
+    margin:12px 14px 0;
+    padding:12px 4px 10px;
+  }
+  .nb-steps::before {
+    top:29px;
+  }
+  .nb-step-sub {
+    display:none;
+  }
+  .nb-tabs {
+    flex-wrap:wrap;
+    margin:10px 14px 0;
+  }
+  .nb-search {
+    flex:1 1 100%;
+    order:3;
+    margin-left:0;
+  }
+  .nb-body {
+    padding:10px 14px 0;
+  }
+  .nb-foot {
+    padding:9px 14px;
+  }
+}
+
+@media (max-width:700px) {
+  .nb {
+    width:100vw;
+    max-width:100vw;
+    height:100dvh;
+    max-height:100dvh;
+    border-radius:0;
+  }
+  .nb-head {
+    padding:13px 14px 10px;
+  }
+  .nb-head p {
+    max-width:190px;
+  }
+  .nb-refresh span {
+    display:none;
+  }
+  .nb-refresh {
+    width:30px;
+    padding:0;
+    justify-content:center;
+  }
+  .nb-steps {
+    margin:10px 12px 0;
+  }
+  .nb-dot {
+    width:28px;
+    height:28px;
+    font-size:12px;
+  }
+  .nb-steps::before {
+    top:26px;
+  }
+  .nb-step-title {
+    font-size:10.5px;
+  }
+  .nb-step-count {
+    font-size:10px;
+  }
+  .nb-th-stt,
+  .nb-th-mo,
+  .nb-th-unit,
+  .nb-th-lot,
+  .nb-th-date {
+    display:none;
+  }
+  .nb-table thead th,
+  .nb-table tbody td {
+    padding:7px;
+  }
+  .nb-pill {
+    height:19px;
+    padding:0 7px;
+    font-size:10px;
+  }
+  .nb-mono {
+    font-size:11px;
+  }
+  .nb-mat-name {
+    max-width:120px;
+  }
+  .nb-tabs {
+    margin:10px 12px 0;
+  }
+  .nb-body {
+    padding:10px 12px 0;
+  }
+  .nb-foot {
+    padding:8px 12px;
+    flex-wrap:wrap;
+  }
+  .nb-foot-info {
+    font-size:10.5px;
+  }
+}
+
+/* Điện thoại rất hẹp (≤400): bảng phải nằm gọn, không đẩy thanh cuộn ngang. */
+@media (max-width:400px) {
+  .nb-table thead th,
+  .nb-table tbody td {
+    padding:6px 5px;
+  }
+  .nb-mono {
+    font-size:10px;
+  }
+  .nb-mat {
+    font-size:11.5px;
+  }
+  .nb-mat-name {
+    max-width:94px;
+    font-size:10px;
+  }
+  .nb-pill {
+    height:18px;
+    padding:0 6px;
+    font-size:9.5px;
+  }
+  .nb-tab {
+    height:28px;
+    padding:0 10px;
+    font-size:11.5px;
+  }
+  .nb-step-title {
+    font-size:10px;
+  }
+}
+
+/* Màn hình 320 (iPhone SE đời đầu): chỉ giữ mã hàng, bỏ dòng tên để bảng vừa khung. */
+@media (max-width:340px) {
+  .nb-body {
+    padding:10px 8px 0;
+  }
+  .nb-tabs {
+    margin-left:8px;
+    margin-right:8px;
+  }
+  .nb-table thead th,
+  .nb-table tbody td {
+    padding:6px 4px;
+  }
+  .nb-mat-name {
+    display:none;
+  }
+  .nb-mono {
+    font-size:9.5px;
+  }
+  .nb-mat {
+    font-size:11px;
+  }
+  .nb-pill {
+    padding:0 5px;
+    font-size:9px;
+  }
+  .nb-num {
+    font-size:11px;
   }
 }

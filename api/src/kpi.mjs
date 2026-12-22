@@ -59,7 +59,7 @@ export const getKpiSummary = async () => {
   const [rows, used, stockRows] = await Promise.all([
     biQuery(KPI_SUMMARY_SQL),
     usedSlotsByWarehouse(),
-    /* Bảng "Chi tiết tồn kho" (kho 101 + 122 + 154, 5 năm, chỉ NPL M1–M6) đã nằm trong
+    /* Bảng "Chi tiết tồn kho" (kho 101 + 122 + 154, 5 năm, mọi nhóm hàng) đã nằm trong
        bộ nhớ: dùng luôn để hai con số tiền trên thẻ khớp từng xu với tổng của bảng. */
     getStockSummary({ timeoutMs: 30000 }).then((summary) => summary.rows).catch(() => null),
   ]);

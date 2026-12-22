@@ -9,6 +9,7 @@ import {
   LayoutDashboard,
   LogOut,
   QrCode,
+  ScanLine,
   SlidersHorizontal,
   Table2,
   Users,
@@ -35,6 +36,7 @@ export default function AppHeader({
   onOpenUsers,
   onOpenGroups,
   onChangePassword,
+  onScan,
   onPickLang,
   onToggleDataMode,
   dataModeBusy = false,
@@ -152,6 +154,21 @@ export default function AppHeader({
         )}
 
         <span className="header-slot" id="swh-header-slot" />
+
+        {/* Quét mã ô kệ: chỉ dành cho tab Danh sách PO (nơi xếp hàng lên kệ), nằm ngay
+            cạnh nút đổi ngôn ngữ. Tài khoản chỉ xem thì không có. */}
+        {section === 'list' && onScan && user?.role !== 'guest' && (
+          <button
+            type="button"
+            className="view-toggle qscan-open"
+            onClick={onScan}
+            title={t('scan.buttonTip')}
+          >
+            <ScanLine size={15} />
+            <span className="qscan-lbl-full">{t('scan.buttonFull')}</span>
+            <span className="qscan-lbl-short">{t('scan.button')}</span>
+          </button>
+        )}
 
         <LangSwitch />
 

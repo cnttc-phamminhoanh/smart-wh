@@ -189,6 +189,13 @@ export default function ScanQrModal({ onClose, onPick }) {
             )}
           </div>
 
+          {phase === 'blocked' && (
+            <div className="qscan-phone">
+              <strong>{t('scan.phoneTitle')}</strong>
+              <p>{t('scan.phoneHint')}</p>
+            </div>
+          )}
+
           {phase === 'found' && info && (
             <div className="qscan-result">
               <span className={`qscan-loc wh-${info.wh.toLowerCase()}`}>{info.loc}</span>
@@ -222,7 +229,9 @@ export default function ScanQrModal({ onClose, onPick }) {
         </div>
 
         <div className="group-foot">
-          <span className="qscan-hint">{hint}</span>
+          {/* Khi máy ảnh bị chặn, phần hướng dẫn màu vàng ở trên đã nói rõ lý do
+              nên không nhắc lại lần nữa ở chân hộp. */}
+          <span className="qscan-hint">{phase === 'blocked' ? '' : hint}</span>
           <div className="group-foot-right">
             {phase === 'found' ? (
               <>

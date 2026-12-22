@@ -10,6 +10,7 @@ import { api } from '../api.js';
 import { useI18n } from '../lib/i18n.jsx';
 import useAutoRefresh from '../lib/useAutoRefresh.js';
 import { formatCompact, formatDate, formatMoney, formatNumber, formatPercent, formatUsd } from '../lib/format.js';
+import InboundBoardModal from './InboundBoardModal.jsx';
 
 /**
  * Năm thẻ KPI bấm được: mỗi thẻ mở bảng chi tiết lấy đúng nguồn dữ liệu của thẻ đó
@@ -2065,6 +2066,8 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
   // Thẻ KPI đang mở bảng chi tiết ('' = đóng) + 4 con số KPI lấy từ ERP
   const [kpiKind, setKpiKind] = useState('');
   const [kpiSum, setKpiSum] = useState(null);
+  /* Hộp "Luồng nhập kho" (bấm nhóm chip kho F7/F10 trên thẻ "Kệ hàng trống"). */
+  const [boardOpen, setBoardOpen] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
     api.kpiSummary(controller.signal)
@@ -2392,7 +2395,24 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                     <span className="db-slot-chips">
                       {splitSlots.slice(0, 1).map((slot) => renderSlotChip(slot, pending))}
                       {splitSlots.length > 1 && (
-                        <span className="db-slot-group">
+                        /* Nhóm chip F7 + F10: bấm vào đây mở hộp "Luồng nhập kho" (phiếu chờ kiểm
+                           / chờ nhập). Chặn nổi bọt để không mở luôn sơ đồ kho của cả thẻ. */
+                        <span
+                          className="db-slot-group"
+                          role="button"
+                          tabIndex={0}
+                          title={t('nb.openHint')}
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setBoardOpen(true);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== 'Enter' && event.key !== ' ') return;
+                            event.preventDefault();
+                            event.stopPropagation();
+                            setBoardOpen(true);
+                          }}
+                        >
                           {splitSlots.slice(1).map((slot) => renderSlotChip(slot, pending))}
                         </span>
                       )}
@@ -2564,6 +2584,8 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
           onClearYear={clearYear}
         />
       </div>
+
+      {boardOpen && <InboundBoardModal onClose={() => setBoardOpen(false)} />}
     </div>
   );
 }
