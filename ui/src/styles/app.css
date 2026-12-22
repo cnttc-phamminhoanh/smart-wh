@@ -5540,9 +5540,11 @@
   padding:2px 9px;
   font-size:10.5px;
 }
-/* Giá trị hàng trên kệ: tông đỏ, tách hẳn khỏi ô đếm màu tím và ô trống màu xanh */
-.wh-stat.is-value { background:#fff3f0; border-color:#ffd5cb; }
-.wh-stat.is-value b { color:#cf3a22; }
+/* Giá trị hàng trên kệ: tông xanh dương đậm, tách hẳn khỏi ô đếm màu tím, ô trống
+   màu xanh lá và ô "số ô kệ" màu vàng — và không dùng đỏ (đỏ chỉ dành cho cảnh báo). */
+.wh-stat.is-value { background:#edf3ff; border-color:#d3e0ff; }
+.wh-stat.is-value b { color:#2b4fbf; }
+.wh-stat.is-value em { color:#7b8cb8; }
 .wp-hint {
   display:flex;
   align-items:center;
@@ -6721,25 +6723,29 @@ button.pk-date:hover {
   font-size:21px;
   color:var(--mint-ink);
 }
+/* Hàng chip theo kho: F3 đứng riêng một nút, F7 + F10 nằm chung một khung liền mạch.
+   Hàng chip và dòng ghi chú dùng CHUNG một dải cao 22px và cùng canh giữa, nên chữ
+   ghi chú của các thẻ khác nằm đúng tầm với hàng chip của thẻ "kệ hàng trống". */
 .db-slot-chips {
-  display:flex;
+  display:inline-flex;
   align-items:center;
+  align-self:flex-start;
   gap:5px;
-  /* Đẩy xuống đáy thẻ như cũ, nhưng chừa 9px thở để không dính sát con số phía trên. */
-  margin-top:auto;
-  padding-top:9px;
-  flex-wrap:wrap;
+  height:22px;
+  max-width:100%;
+  /* Đẩy xuống một chút cho thoáng khỏi con số phía trên. */
+  margin-top:0;
 }
 .db-slot-chip {
   display:inline-flex;
   align-items:baseline;
   gap:4px;
-  padding:2px 7px 2px 6px;
+  padding:1px 7px 1px 6px;
   border-radius:7px;
-  background:#f5fbf8;
+  background:#f7fcf9;
   border:1px solid #dcefe4;
   font-variant-numeric:tabular-nums;
-  line-height:1.25;
+  line-height:1.15;
 }
 /* Mã kho: chữ nhỏ, mờ — không tranh chỗ với con số. */
 .db-slot-chip em {
@@ -6750,24 +6756,49 @@ button.pk-date:hover {
   color:#7f9c8c;
 }
 .db-slot-chip b {
-  font-size:11.5px;
+  font-size:11px;
   font-weight:800;
   color:var(--mint-ink);
+}
+/* Khung gộp F7 + F10: một đường viền chung, hai nửa ngăn bằng đường kẻ dọc. */
+.db-slot-group {
+  display:inline-flex;
+  align-items:stretch;
+  border:1px solid #dcefe4;
+  border-radius:7px;
+  background:#f7fcf9;
+  overflow:hidden;
+}
+.db-slot-group .db-slot-chip {
+  border:0;
+  border-radius:0;
+  background:transparent;
+}
+.db-slot-group .db-slot-chip+.db-slot-chip {
+  border-left:1px solid #e2f1e8;
 }
 /* Kho gần kín (còn ≤5% ô trống): chip chuyển sang tông cảnh báo. */
 .db-slot-chip[data-tight=true] {
   background:#fff5f1;
-  border-color:#fbdccf;
+  border-color:#ffd9cf;
+}
+.db-slot-group .db-slot-chip[data-tight=true] {
+  border-color:transparent;
+  border-left:1px solid #e2f1e8;
 }
 .db-slot-chip[data-tight=true] b { color:var(--coral-ink); }
 .db-slot-chip[data-tight=true] em { color:#c08a76; }
+/* Ghi chú nhỏ nằm ngay dưới con số, canh giữa trong cùng dải 22px với hàng chip
+   của thẻ "kệ hàng trống" để hai thứ nằm đúng một tầm mắt. */
 .db-kpi-note {
-  margin-top:auto;
+  display:flex;
+  align-items:center;
+  margin-top:0;
   font-size:9px;
   font-weight:700;
   color:var(--coral-ink);
   opacity:.85;
-  min-height:12px;
+  min-height:22px;
   line-height:1.2;
 }
 .db-kpi[data-loading=true] .db-kpi-value {
@@ -9077,6 +9108,47 @@ button.pk-date:hover {
 .db-search input::placeholder {
   color:var(--faint);
 }
+/* Lọc theo kho ở bảng "Chi tiết tồn kho": một khung liền, các nút ngăn bằng vạch dọc,
+   nằm ngay bên trái ô tìm kiếm. */
+.db-wh-filter {
+  display:inline-flex;
+  align-items:stretch;
+  height:27px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:#faf7ff;
+  overflow:hidden;
+}
+.db-wh-chip {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  min-width:34px;
+  padding:0 9px;
+  border:0;
+  background:transparent;
+  font-family:inherit;
+  font-size:10px;
+  font-weight:800;
+  color:var(--ink-2);
+  font-variant-numeric:tabular-nums;
+  cursor:pointer;
+  transition:background .14s ease,color .14s ease;
+}
+.db-wh-chip+.db-wh-chip {
+  border-left:1px solid #ece4f7;
+}
+.db-wh-chip:hover {
+  background:#fff;
+  color:var(--violet-ink);
+}
+.db-wh-chip[data-on=true] {
+  background:#fff;
+  color:var(--brand-ink);
+  box-shadow:inset 0 0 0 1.6px #cdb2f5;
+  border-radius:999px;
+}
+
 .db-detail-body {
   max-height:420px;
   overflow:auto;
@@ -10299,7 +10371,7 @@ button.pk-date:hover {
   box-shadow:0 0 0 4px #ff8fb129;
 }
 .login-guest {
-  margin:10px 0 4px;
+  margin:10px 0 12px;
   padding:9px 11px;
   border:1px dashed #e0c9fb;
   border-radius:12px;
@@ -13205,15 +13277,513 @@ button.pk-date:hover {
   .header-slot .view-toggle.qscan-open { width:30px; padding:0; justify-content:center; }
 }
 
-/* Nút quét trong bảng chỉ dùng cho điện thoại; máy tính đã có nút trên header. */
-.qscan-inline { display:none; }
-@media (max-width: 560px) {
-  .header-slot .qscan-open { display:none; }
-  .table-head .qscan-inline { display:inline-flex; }
-}
+/* Nút quét mã luôn nằm trên header, ngay cạnh nút đổi ngôn ngữ ở MỌI bề rộng.
+   Trước đây dưới 560px nút bị ẩn ở header rồi hiện lại trong bảng nên người dùng
+   thấy nó "nhảy chỗ"; bản trong bảng giờ bỏ hẳn để không có hai nút trùng nhau. */
+.qscan-inline { display:none !important; }
 /* Chip ô đích bản dành cho điện thoại: chỉ hiện khi thanh lọc đã xuống dòng. */
 .scan-chip-m { display:none; }
 @media (max-width: 560px) {
   .table-head h3 .scan-chip { display:none; }
   .scan-chip-m { display:inline-flex; }
+}
+
+
+/* ============================================================
+   Dang nhap: thich ung iPhone 11+ / iPad
+   - iPad: the rong hon, chu to hon mot chut
+   - Dien thoai: nut ngon ngu len tren cung (khong de len the),
+     the full be ngang, o nhap 16px de iOS khong tu phong to
+   - Dien thoai xoay ngang: chia 2 cot (logo | form)
+   ============================================================ */
+.login-brand,.login-form {
+  min-width:0;
+}
+/* iOS tu phong to ca trang khi bam vao o nhap co chu < 16px. */
+@media (pointer:coarse) {
+  .login-shell .input {
+    font-size:16px;
+    height:48px;
+  }
+  .login-shell .input-wrap svg {
+    width:18px;
+    height:18px;
+  }
+}
+
+/* iPad: van mot cot nhung the rong ra de khong trong ben. */
+@media (min-width:601px) and (max-width:1024px) {
+  .login-card {
+    width:min(440px,92vw);
+    padding:38px 34px 28px;
+    background:#fff;
+  }
+  .login-mascot {
+    width:96px;
+    height:96px;
+    margin-bottom:14px;
+    border-radius:30px;
+  }
+  .login-title {
+    font-size:29px;
+  }
+  .login-sub {
+    margin:7px 0 22px;
+    font-size:13.5px;
+  }
+  .login-shell:before {
+    width:400px;
+    height:400px;
+  }
+  .login-shell:after {
+    width:480px;
+    height:480px;
+  }
+}
+
+/* Dien thoai dung: moi thu gon lai, nut ngon ngu nam trong dong chay. */
+@media (max-width:600px) {
+  .login-shell {
+    padding:12px 14px max(14px,env(safe-area-inset-bottom));
+  }
+  .login-shell:before,.login-shell:after {
+    filter:blur(14px);
+    opacity:.45;
+  }
+  .login-shell:before {
+    width:230px;
+    height:230px;
+    top:-70px;
+    left:-70px;
+  }
+  .login-shell:after {
+    width:290px;
+    height:290px;
+    bottom:-100px;
+    right:-80px;
+  }
+  .login-lang {
+    position:static;
+    align-self:flex-end;
+    margin:0 0 10px;
+  }
+  .login-card {
+    width:100%;
+    padding:22px 18px 18px;
+    border-radius:22px;
+    background:#fff;
+  }
+  .login-mascot {
+    width:74px;
+    height:74px;
+    margin-bottom:10px;
+    border-radius:24px;
+  }
+  .login-title {
+    font-size:clamp(20px,6.2vw,25px);
+    line-height:1.2;
+  }
+  .login-sub {
+    margin:5px 0 16px;
+    font-size:12.5px;
+  }
+  .field {
+    margin-bottom:14px;
+  }
+  .field-label {
+    margin-bottom:6px;
+    font-size:11px;
+  }
+  .input {
+    height:48px;
+    font-size:16px;
+    border-radius:14px;
+  }
+  .input-wrap svg {
+    width:18px;
+    height:18px;
+  }
+  .login-btn {
+    height:50px;
+    font-size:15px;
+    margin-top:4px;
+  }
+  .login-error {
+    font-size:12px;
+    padding:9px 11px;
+  }
+  .login-guest {
+    margin:8px 0 14px;
+    padding:8px 10px;
+  }
+  .login-guest-head {
+    flex-wrap:nowrap;
+    gap:7px;
+    font-size:11.5px;
+  }
+  .login-guest-head b {
+    min-width:0;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  .login-guest-btn {
+    flex:none;
+    height:30px;
+    padding:0 11px;
+    font-size:11.5px;
+  }
+  .login-foot {
+    margin-top:12px;
+  }
+}
+
+/* Dien thoai xoay ngang: the thap, tach logo sang trai cho du cho. */
+@media (max-height:540px) and (min-width:560px) {
+  .login-lang {
+    position:static;
+    align-self:flex-end;
+    margin:0 0 8px;
+  }
+  .login-card {
+    display:grid;
+    grid-template-columns:minmax(0,.82fr) minmax(0,1fr);
+    align-items:center;
+    column-gap:26px;
+    width:min(720px,94vw);
+    padding:20px 24px;
+    border-radius:20px;
+    margin:auto;
+  }
+  .login-brand {
+    text-align:left;
+  }
+  .login-mascot {
+    width:60px;
+    height:60px;
+    margin:0 0 10px;
+    border-radius:20px;
+  }
+  .login-title {
+    text-align:left;
+    font-size:20px;
+    line-height:1.2;
+  }
+  .login-sub {
+    margin:4px 0 0;
+    text-align:left;
+    font-size:11.5px;
+  }
+  .login-guest {
+    margin:0 0 8px;
+  }
+  .field {
+    margin-bottom:10px;
+  }
+  .field-label {
+    margin-bottom:4px;
+  }
+  .input {
+    height:42px;
+  }
+  .login-btn {
+    height:42px;
+    font-size:13.5px;
+  }
+  .login-foot {
+    grid-column:1/-1;
+    margin-top:12px;
+    text-align:center;
+  }
+}
+
+/* Dien thoai rat hep (iPhone SE doi cu, 320-340px): nút khách xuống dòng riêng. */
+@media (max-width:340px) {
+  .login-guest-head {
+    flex-wrap:wrap;
+    row-gap:7px;
+  }
+  .login-guest-head b {
+    flex:1 1 auto;
+  }
+  .login-guest-btn {
+    width:100%;
+  }
+}
+
+/* ============================================================
+   Dashboard tren iPad / dien thoai
+   ============================================================ */
+
+/* iPad (701-1024px): 6 the KPI chia 6 cot thi moi the chi ~120px, nhan bi cat.
+   Doi sang 3 cot x 2 hang, chu to lai cho de doc. */
+@media (min-width:701px) and (max-width:1024px) {
+  .db-kpis {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+    gap:8px;
+  }
+  .db-kpi {
+    padding:10px 11px;
+  }
+  .db-kpi-top {
+    font-size:10px;
+    min-height:23px;
+  }
+  .db-kpi-icon {
+    width:19px;
+    height:19px;
+  }
+  .db-kpi-value {
+    font-size:19px;
+  }
+  .db-kpi-value i {
+    font-size:9px;
+  }
+  .db-kpi-note {
+    font-size:9px;
+  }
+}
+
+/* Dien thoai (<=700px): 2 cot x 3 hang. */
+@media (max-width:700px) {
+  .db-page {
+    padding:3px 0 2px;
+  }
+  .db-kpis {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:8px;
+  }
+  .db-kpi {
+    padding:10px 11px;
+  }
+  .db-kpi-top {
+    min-height:0;
+    font-size:10.5px;
+    gap:6px;
+  }
+  .db-kpi-icon {
+    width:20px;
+    height:20px;
+  }
+  .db-kpi-value {
+    font-size:20px;
+  }
+  .db-kpi-value i {
+    font-size:9.5px;
+  }
+  .db-kpi-note {
+    min-height:0;
+    font-size:9px;
+  }
+  .db-slot-chips {
+    flex-wrap:wrap;
+    /* Điện thoại: chip có thể rơi xuống 2 dòng nên bỏ chiều cao cố định. */
+    height:auto;
+  }
+  /* Rơi xuống dòng thì chia đều bề ngang cho kín khung, không để trống một bên. */
+  .db-slot-chip {
+    flex:1 1 auto;
+    justify-content:center;
+    padding:2px 5px;
+  }
+  .db-slot-chip em {
+    font-size:8.6px;
+  }
+  .db-slot-chip b {
+    font-size:11.5px;
+  }
+
+  /* Bieu do cot: 6 thang tren man hep, chi giu nhan so o cot tong cho khoi chong nhau. */
+  .db-columns {
+    height:150px;
+    gap:10px;
+    padding-top:22px;
+  }
+  .db-bar b {
+    font-size:8px;
+  }
+  .db-bar.is-early b,.db-bar.is-late b {
+    display:none;
+  }
+  .db-col-label {
+    font-size:9px;
+  }
+  .db-card-head.is-row {
+    flex-wrap:wrap;
+    gap:6px 10px;
+  }
+  .db-card-head.is-row .db-legend {
+    gap:8px;
+    flex-wrap:wrap;
+  }
+  .db-strip {
+    flex-wrap:wrap;
+    row-gap:4px;
+    white-space:normal;
+  }
+
+  /* Bang chi tiet: giu be ngang toi thieu roi cho truot ngang, khong bop cot. */
+  .db-detail-head {
+    gap:6px;
+  }
+  .db-detail-tools {
+    /* Điện thoại: hàng công cụ xuống dưới tiêu đề, chip lọc kho và ô tìm kiếm tự xuống dòng. */
+    flex:1 1 100%;
+    min-width:0;
+    flex-wrap:wrap;
+    row-gap:6px;
+  }
+  .db-wh-filter {
+    flex:0 0 auto;
+  }
+  .db-search {
+    /* Đủ chỗ cho chip thì ô tìm kiếm chiếm phần còn lại, không đủ thì rơi xuống dòng dưới. */
+    flex:1 1 150px;
+    min-width:0;
+  }
+  .db-search input {
+    width:100%;
+  }
+  .db-table[data-kind="receipts"] {
+    min-width:660px;
+  }
+  .db-table[data-kind="stock"] {
+    min-width:640px;
+  }
+  .db-detail-foot,.db-detail-foot.is-stock {
+    flex-wrap:wrap;
+    row-gap:4px;
+  }
+}
+
+/* ---------- Header tren dien thoai: van MOT hang duy nhat ----------
+   Thanh tab khong con canh giua tuyet doi (se de len nut khac khi hep) va cung khong
+   bi day xuong hang duoi: chu thuong hieu da an o <=700px nen tab nam ngay sau logo,
+   moi tab chi con icon, cac nut ngon ngu/quet ma/thong bao/avatar van o ben phai. */
+@media(max-width:700px) {
+  .app-header {
+    flex-wrap:nowrap;
+    column-gap:6px;
+    padding:7px 0 5px;
+  }
+  .app-tabs {
+    position:static;
+    left:auto;
+    transform:none;
+    /* Gian het cho trong giua logo va cum nut ben phai: khong con mang trong o giua,
+       cac tab chia deu nen nhin nhu mot thanh chuyen trang lien mach. */
+    flex:1 1 auto;
+    width:auto;
+    min-width:0;
+    gap:2px;
+    justify-content:space-between;
+    /* Chua them mot chut o tren/phai de so luong (badge) nam gon trong vien pill. */
+    padding:5px 7px 3px 5px;
+  }
+  .app-tab {
+    position:relative;
+    flex:1 1 0;
+    justify-content:center;
+    padding:0 6px;
+    height:26px;
+    min-width:0;
+  }
+  /* Man hinh nho: chi hien icon, ke ca tab dang mo. */
+  .app-tab span {
+    display:none;
+  }
+  /* So luong (vi du phieu phat lieu) nam sat goc tren phai cua icon, khong lam tab rong ra. */
+  .app-tab-count {
+    position:absolute;
+    top:-2px;
+    right:auto;
+    left:calc(50% + 2px);
+    height:13px;
+    min-width:13px;
+    padding:0 3px;
+    font-size:8.5px;
+    line-height:13px;
+  }
+  .brand {
+    flex:0 0 auto;
+    max-width:none;
+  }
+  .brand-mark {
+    width:30px;
+    height:30px;
+    border-radius:11px;
+  }
+  .header-right {
+    margin-left:auto;
+    gap:5px;
+    min-width:0;
+  }
+  .lang-switch button {
+    min-width:22px;
+    padding:0 4px;
+  }
+  /* Ten nhan vien da an tu 1240px, tren dien thoai chi can avatar: bo mui ten cho gon. */
+  .user-caret {
+    display:none;
+  }
+  .user-chip {
+    padding:3px 4px;
+  }
+  /* Nut trong o trong cua header (vi du "Tai lai" o so do kho) chi con icon:
+     chu dai se bi bop thanh hai dong va lam tran ca hang. */
+  .header-slot .wh-zbtn.is-text {
+    width:30px;
+    min-width:30px;
+    padding:0;
+    gap:0;
+    justify-content:center;
+    font-size:0;
+  }
+  .header-slot .db-tag {
+    padding:0 7px;
+    font-size:9px;
+  }
+  /* Hang thong ke tren so do kho (o ke / da co hang / con trong / gia tri) truoc day
+     khong duoc phep co lai nen no rong hon man hinh va lam ca trang bi keo ngang.
+     Cho no chiem tron chieu ngang cua thanh cong cu, cac o tu xuong dong. */
+  .wp-hint .wh-stats.is-inline {
+    flex:1 1 100%;
+    width:100%;
+  }
+}
+@media(max-width:360px) {
+  /* Rat hep (iPhone SE doi dau / may Android nho): thu them vai pixel de ca hang khong tran. */
+  .app-header {
+    column-gap:4px;
+  }
+  .app-tab {
+    padding:0 3px;
+  }
+  .app-tab svg {
+    width:12px;
+    height:12px;
+  }
+  /* May rat hep: so luong thu ve mot cham tron cho khoi tran, so cu the van xem o tab Phieu. */
+  .app-tab-count {
+    top:-1px;
+    right:-1px;
+    width:8px;
+    min-width:8px;
+    height:8px;
+    padding:0;
+    font-size:0;
+    line-height:8px;
+  }
+  .lang-switch button {
+    min-width:19px;
+    padding:0 2px;
+  }
+  .notice-btn {
+    width:30px;
+    height:30px;
+    border-radius:10px;
+  }
+  .header-right {
+    gap:4px;
+  }
 }

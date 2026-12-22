@@ -197,6 +197,8 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
   const [query, setQuery] = useState('');
   const [term, setTerm] = useState('');
   const [page, setPage] = useState(1);
+  /* Kho đang lọc ở bảng tồn kho: '' = tất cả, hoặc '101' / '122' / '154'. */
+  const [whFilter, setWhFilter] = useState('');
   const [state, setState] = useState({ rows: [], total: 0, pages: 1, totals: {}, loading: true, source: 'excel' });
   const periodMonth = month?.key ?? year?.key ?? '';
   const periodKey = `${periodMonth}|${matGroup}`;
@@ -210,15 +212,15 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
     return () => clearTimeout(timer);
   }, [query]);
 
-  /* Bấm sang tháng / năm khác thì bảng quay về trang 1. */
+  /* Bấm sang tháng / năm khác hoặc đổi kho thì bảng quay về trang 1. */
   useEffect(() => {
     setPage(1);
-  }, [periodKey]);
+  }, [periodKey, whFilter]);
 
   useEffect(() => {
     const controller = new AbortController();
     setState((prev) => ({ ...prev, loading: true }));
-    api.dashboardDetail(type, { q: term, page, pageSize: 50, month: periodMonth, matGroup }, controller.signal)
+    api.dashboardDetail(type, { q: term, page, pageSize: 50, month: periodMonth, matGroup, wh: whFilter }, controller.signal)
       .then((result) => setState({
         rows: result.rows ?? [],
         total: result.total ?? 0,
@@ -231,7 +233,7 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
         if (err.name !== 'AbortError') setState((prev) => ({ ...prev, loading: false }));
       });
     return () => controller.abort();
-  }, [type, term, page, periodKey, periodMonth, matGroup]);
+  }, [type, term, page, periodKey, periodMonth, matGroup, whFilter]);
 
   const isStock = type === 'stock';
   const columns = isStock && state.source === 'erp' ? STOCK_COLUMNS_ERP : DETAIL_COLUMNS[type];
@@ -342,18 +344,19 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
       );
     }
     if (col.num) return value === null || value === undefined ? '–' : formatNumber(value);
-    /* Cột Kho: chỉ hiện tên kho, cho phép xuống 2 dòng để tiếng Anh / tiếng Trung không bị cắt. */
+    /* Cột Kho: hiện mã kho (101 / 122 / 154) ở dòng trên, tên kho ở dòng dưới.
+       Bản cũ chỉ hiện tên nên người xem tìm mã 154 không thấy, dù hàng kho 154 vẫn có trong bảng. */
     if (col.whName) {
       if (!value) return <span className="db-muted">–</span>;
       const known = WH_CODES.includes(String(value));
-      const name = known ? t(`db.wh.${value}`) : String(value);
-      /* Kho dự trữ: tên dài nên tách "dự trữ" xuống dòng dưới thay vì để nó tự ngắt giữa từ. */
+      const name = known ? t(`db.wh.${value}`) : '';
+      /* Tên dài (NPL dự trữ / Fail WH) để tự xuống 2 dòng thay vì ngắt giữa từ. */
       const sub = known ? t(`db.wh.${value}sub`) : '';
       const subText = sub && sub !== `db.wh.${value}sub` ? sub : '';
       return (
-        <span className="db-cell-whname" title={`${value} - ${[name, subText].filter(Boolean).join(' ')}`}>
-          <b>{name}</b>
-          {subText && <small>{subText}</small>}
+        <span className="db-cell-whname" title={`${value}${name ? ` - ${name}` : ''}`}>
+          <b>{value}</b>
+          {(name || subText) && <small>{[name, subText].filter(Boolean).join(' ')}</small>}
         </span>
       );
     }
@@ -406,6 +409,32 @@ function DetailTable({ type, month, onClearMonth, year, onClearYear, matGroup = 
           )}
         </div>
         <div className="db-detail-tools">
+          {/* Lọc theo kho đang giữ hàng (101 / 122 / 154) — nằm ngay cạnh ô tìm kiếm.
+              Bấm lại kho đang chọn để bỏ lọc, quay về xem tất cả. */}
+          {isStock && (
+            <div className="db-wh-filter" role="group" aria-label={t('db.col.wh')}>
+              <button
+                type="button"
+                className="db-wh-chip"
+                data-on={whFilter ? undefined : 'true'}
+                onClick={() => setWhFilter('')}
+              >
+                {t('db.detail.allWh')}
+              </button>
+              {WH_CODES.map((code) => (
+                <button
+                  key={code}
+                  type="button"
+                  className="db-wh-chip"
+                  data-on={whFilter === code ? 'true' : undefined}
+                  title={`${code} · ${t(`db.wh.${code}`)}`}
+                  onClick={() => setWhFilter((prev) => (prev === code ? '' : code))}
+                >
+                  {code}
+                </button>
+              ))}
+            </div>
+          )}
           <label className="db-search">
             <Search size={13} />
             <input
@@ -2330,6 +2359,26 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                   0,
                 );
                 const totalSum = splitSlots.reduce((sum, slot) => sum + slot.total, 0);
+                /* Một chip = mã kho + số ô còn trống; tổng số ô và số ô đã dùng để trong tooltip. */
+                const renderSlotChip = (slot, busy) => {
+                  const free = Math.max(0, slot.total - (slot.used || 0));
+                  const tight = slot.total > 0 && free / slot.total <= 0.05;
+                  return (
+                    <span
+                      key={slot.code}
+                      className="db-slot-chip"
+                      data-tight={tight ? 'true' : undefined}
+                      title={t('db.kpi.emptyRowTip', {
+                        free: formatNumber(free),
+                        total: formatNumber(slot.total),
+                        used: formatNumber(slot.used || 0),
+                      })}
+                    >
+                      <em>{slot.code}</em>
+                      <b>{busy ? '…' : formatNumber(free)}</b>
+                    </span>
+                  );
+                };
                 return (
                   /* Gọn: một con số lớn = tổng ô còn trống / tổng số ô, bên dưới là 3 chip theo kho.
                      Chip chỉ hiện số ô trống, tổng số ô để trong tooltip cho khỏi rối. */
@@ -2338,26 +2387,15 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                       {pending ? '…' : formatNumber(freeSum)}
                       {!pending && <i>{' / '}{formatNumber(totalSum)}</i>}
                     </strong>
+                    {/* Chip theo kho: F3 đứng riêng một nút, F7 và F10 gộp trong một khung
+                        (hai kho nhỏ cùng nhóm) — vẫn hiện số ô trống riêng của từng kho. */}
                     <span className="db-slot-chips">
-                      {splitSlots.map((slot) => {
-                        const free = Math.max(0, slot.total - (slot.used || 0));
-                        const tight = slot.total > 0 && free / slot.total <= 0.05;
-                        return (
-                          <span
-                            key={slot.code}
-                            className="db-slot-chip"
-                            data-tight={tight ? 'true' : undefined}
-                            title={t('db.kpi.emptyRowTip', {
-                              free: formatNumber(free),
-                              total: formatNumber(slot.total),
-                              used: formatNumber(slot.used || 0),
-                            })}
-                          >
-                            <em>{slot.code}</em>
-                            <b>{pending ? '…' : formatNumber(free)}</b>
-                          </span>
-                        );
-                      })}
+                      {splitSlots.slice(0, 1).map((slot) => renderSlotChip(slot, pending))}
+                      {splitSlots.length > 1 && (
+                        <span className="db-slot-group">
+                          {splitSlots.slice(1).map((slot) => renderSlotChip(slot, pending))}
+                        </span>
+                      )}
                     </span>
                   </>
                 );
@@ -2367,14 +2405,15 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                   {kpi.label && !noData && !pending && <i>{kpiUnit(shown)}</i>}
                 </strong>
               )}
-              <span className="db-kpi-note">
-                {kpi.label
-                  ? (noData
-                    ? t('db.kpi.noData')
-                    /* Thẻ kệ hàng trống: hai dòng F3/F10 tự giải thích, không cần ghi chú. */
-                    : (splitSlots ? '' : noteText(kpi.note)))
-                  : ''}
-              </span>
+              {/* Thẻ "kệ hàng trống" không có dòng ghi chú (chip F3/F7/F10 đã tự giải thích),
+                  nên bỏ hẳn ô ghi chú: giữ lại sẽ thành một khoảng trống thừa dưới đáy thẻ. */}
+              {(!splitSlots || noData) && (
+                <span className="db-kpi-note">
+                  {kpi.label
+                    ? (noData ? t('db.kpi.noData') : noteText(kpi.note))
+                    : ''}
+                </span>
+              )}
             </button>
           );
         })}
