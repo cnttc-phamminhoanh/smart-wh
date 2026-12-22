@@ -79,15 +79,20 @@ const byOldest = (a, b) => {
   return a.matLot < b.matLot ? -1 : a.matLot > b.matLot ? 1 : 0;
 };
 
+/** Nhóm mã hiện trên biểu đồ "Giá trị tồn kho theo năm" — chỉ M1–M6 như báo cáo gốc. */
+const CHART_GROUP_KEYS = ['M1', 'M2', 'M3', 'M4', 'M5', 'M6'];
+
 /**
  * Biểu đồ: mỗi nhóm mã (M1–M6) × mỗi năm một con số USD — đúng câu "tồn theo năm" của khách:
  * mốc là năm nhập kho chính thức, chỉ giữ 4 năm gần nhất (năm nay và 3 năm trước).
+ * Mã ngoài M1–M6 (J, RI…) không vẽ lên biểu đồ; bảng "Chi tiết tồn kho" bên dưới vẫn có đủ.
  */
 const chartFromRows = (rows) => {
   const minYear = new Date().getFullYear() - 3;
   const byKey = new Map();
   rows.forEach((row) => {
     if (!row.group || !row.year || row.year < minYear) return;
+    if (!CHART_GROUP_KEYS.includes(row.group)) return;
     const key = `${row.group}|${row.year}`;
     byKey.set(key, (byKey.get(key) ?? 0) + row.usd);
   });
@@ -110,6 +115,8 @@ const monthsFromRows = (rows) => {
   const byKey = new Map();
   rows.forEach((row) => {
     if (!row.group || !row.year) return;
+    /* Khung tháng chỉ phục vụ các vòng tròn M1–M6 nên bỏ mã khác cho nhẹ dữ liệu. */
+    if (!CHART_GROUP_KEYS.includes(row.group)) return;
     const month = Number(String(row.poWhDate ?? '').slice(5, 7));
     if (!month || month < 1 || month > 12) return;
     const key = `${row.group}|${row.year}|${month}`;
