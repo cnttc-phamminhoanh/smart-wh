@@ -136,9 +136,14 @@ export const api = {
   warehouse: (wh = 'F3', signal) => request(`/api/warehouse/${encodeURIComponent(wh)}`, { signal }),
   warehouseF3: (signal) => request('/api/warehouse/f3', { signal }),
 
+  /* Danh sách ô kệ của cả ba kho để in nhãn QR (chỉ quản trị lấy được). */
+  qrLabels: (signal) => request('/api/qr/labels', { signal }),
+
+  /* Một ô kệ, tra từ mã quét được: kho / dãy / tầng / ô + đang có bao nhiêu PO. */
+  locInfo: (loc, signal) => request(`/api/shelf/loc?loc=${encodeURIComponent(loc)}`, { signal }),
+
   /* Mọi ô kệ đang chứa một dòng PO (một PO có thể chia nhiều ô). */
   slotsOf: (key) => request(`/api/warehouse/f3/slots?key=${encodeURIComponent(key)}`),
-
   /* Số lô (made_lot) của một dòng PO — lấy từ phiếu báo nhận hàng bên ERP. */
   lotsOf: ({ po_no: poNo, mat_no: matNo }, signal) =>
     request(`/api/po/lots${toQuery({ po_no: poNo, mat_no: matNo })}`, { signal }),
@@ -185,12 +190,14 @@ export const api = {
     year: params?.year || undefined,
     lang: params?.lang || undefined,
   })}`,
-  dashboardDetail: (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}, signal) => {
+  dashboardDetail: (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '', wh = '' } = {}, signal) => {
     const params = new URLSearchParams({ type, page: String(page), pageSize: String(pageSize) });
     if (q) params.set('q', q);
     if (month) params.set('month', month);
     if (matType) params.set('matType', matType);
     if (matGroup) params.set('matGroup', matGroup);
+    /* Lọc theo kho (101 / 122 / 154): xem riêng một kho, bỏ trống là xem tất cả. */
+    if (wh) params.set('wh', wh);
     return request(`/api/dashboard/detail?${params.toString()}`, { signal });
   },
 

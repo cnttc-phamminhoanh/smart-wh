@@ -2,7 +2,7 @@ import { biQuery, biQueryAll, query } from './db.mjs';
 import {
   DUE_WEEK_LOTS_SQL, EARLY_LOTS_SQL, FAIL_PANEL_SQL, KPI_SUMMARY_SQL, goodsNameSql,
 } from './sql-text.mjs';
-import { getAllStockRows } from './dashboard-stock.mjs';
+import { getStockSummary } from './dashboard-stock.mjs';
 import { WAREHOUSES, allLocCodes } from './warehouse.mjs';
 
 /**
@@ -56,9 +56,25 @@ const usedSlotsByWarehouse = async () => {
 
 /** Sáu con số trên thẻ KPI, lấy từ câu SQL tổng hợp của khách. */
 export const getKpiSummary = async () => {
-  const [rows, used] = await Promise.all([biQuery(KPI_SUMMARY_SQL), usedSlotsByWarehouse()]);
+  const [rows, used, stockRows] = await Promise.all([
+    biQuery(KPI_SUMMARY_SQL),
+    usedSlotsByWarehouse(),
+    /* Bảng "Chi tiết tồn kho" (kho 101 + 122 + 154, 5 năm, chỉ NPL M1–M6) đã nằm trong
+       bộ nhớ: dùng luôn để hai con số tiền trên thẻ khớp từng xu với tổng của bảng. */
+    getStockSummary({ timeoutMs: 30000 }).then((summary) => summary.rows).catch(() => null),
+  ]);
   const row = rows[0] ?? {};
   const occupied = Number(row.occupied_slots ?? 0);
+  const fromTable = Array.isArray(stockRows) && stockRows.length
+    ? {
+      stock: round2(stockRows.reduce((sum, item) => sum + (Number(item.usd) || 0), 0)),
+      aged: round2(stockRows.reduce(
+        (sum, item) => sum + (item.aged ? (Number(item.usd) || 0) : 0),
+        0,
+      )),
+      lots: stockRows.length,
+    }
+    : null;
   return {
     empty: Math.max(0, totalSlots() - occupied),
     /* Từng kho: tổng ô kệ theo sơ đồ + số ô đang có hàng, để thẻ theo dõi được riêng F3 / F10. */
@@ -68,13 +84,13 @@ export const getKpiSummary = async () => {
       used: used.get(String(code).toUpperCase()) ?? 0,
     })),
     occupied,
-    stock: round2(row.stock_usd),
+    /* Giá trị tồn kho: ưu tiên số cộng từ bảng chi tiết (gồm kho 154), không có thì lấy SQL tổng hợp. */
+    stock: fromTable ? fromTable.stock : round2(row.stock_usd),
     early: round2(row.early_usd),
-    aged: round2(row.stock_usd_over_1m),
+    aged: fromTable ? fromTable.aged : round2(row.stock_usd_over_1m),
     fail: Number(row.fail_lot_count ?? 0),
     incoming: Number(row.due_week_lot_count ?? 0),
-    /* Câu SQL tổng hợp không trả số lô tồn; giao diện không dùng tới con số này. */
-    stockLots: null,
+    stockLots: fromTable ? fromTable.lots : null,
   };
 };
 
@@ -442,7 +458,9 @@ const loadFailPanel = async () => {
 export const getFailPanel = () => getList('fail-panel', loadFailPanel);
 
 const loadStockLots = async (timeoutMs) => {
-  const rows = await getAllStockRows({ timeoutMs });
+  /* Dùng đúng nguồn của bảng "Chi tiết tồn kho" trên dashboard (kho 101 + 122 + 154,
+     nhóm M1–M6, 5 năm) để thẻ, bảng chi tiết của thẻ và bảng trên dashboard ra cùng một số. */
+  const { rows } = await getStockSummary({ timeoutMs });
   return rows.map((row) => ({
     style: row.style,
     matLot: row.matLot,

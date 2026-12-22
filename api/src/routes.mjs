@@ -1,6 +1,6 @@
 import { Router } from 'express';
 
-import { requireAuth, requireWrite } from './auth.mjs';
+import { requireAdmin, requireAuth, requireWrite } from './auth.mjs';
 import { inspectOf, inspectStates } from './inspection.mjs';
 import {
   approveIssue, issueDetail, issueSummary, listIssues, markIssueSeen, syncIssueNotices,
@@ -27,7 +27,7 @@ import {
 import * as accounts from './users.mjs';
 import { config, useBiDatabase, useDatabase } from './config.mjs';
 import { sqlData } from './data-mode.mjs';
-import { getWarehouse, moveEntry, normalizeWarehouse, placeEntries, placementsByKey, placementsOfUser, removeEntries, removeOwnPlacements, setSlotFill, WAREHOUSES } from './warehouse.mjs';
+import { getLocInfo, getQrSheet, getWarehouse, moveEntry, normalizeWarehouse, placeEntries, placementsByKey, placementsOfUser, removeEntries, removeOwnPlacements, setSlotFill, WAREHOUSES } from './warehouse.mjs';
 import { getDashboard, getDemoKpi, getDetail } from './dashboard.mjs';
 import { warmReceipts, refreshReceipts } from './dashboard-receipts.mjs';
 import { warmStock, refreshStock } from './dashboard-stock.mjs';
@@ -564,6 +564,36 @@ apiRouter.get('/warehouse/:wh', async (req, res, next) => {
   }
 });
 
+/**
+ * Nhãn QR của mọi ô kệ — dữ liệu cho trang "Mã QR ô kệ" của quản trị (in tem dán lên kệ).
+ * Chỉ quản trị được lấy: đây là danh sách vị trí kho, không cần cho tài khoản khách.
+ */
+apiRouter.get('/qr/labels', requireAdmin, (req, res, next) => {
+  try {
+    res.json({ warehouses: WAREHOUSES.map((code) => getQrSheet(code)) });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * Tra một ô kệ từ mã quét được ở nút "Quét mã" (danh sách PO).
+ * Mã có thể là `SWH:GIF3-A1-1-1`, đúng mã ô, hoặc một đường dẫn có chứa mã ô —
+ * giao diện tự cắt lấy phần mã, máy chủ chỉ cần nhận đúng mã.
+ */
+apiRouter.get('/shelf/loc', async (req, res, next) => {
+  try {
+    const info = await getLocInfo(req.query.loc);
+    res.json(info);
+  } catch (error) {
+    if (error?.code === 'BAD_CODE' || error?.code === 'BAD_LOCATION') {
+      res.status(400).json({ error: { code: error.code, message: error.message } });
+      return;
+    }
+    next(error);
+  }
+});
+
 /* Nút "Tải lại" trên dashboard: xoá số đã nhớ rồi nạp lại từ ERP/BI ngay, thay vì đợi
    hết hạn 10 phút. Không có bước này thì sau khi sửa SQL, người dùng bấm Tải lại vẫn thấy
    số cũ và tưởng là chưa ăn. */
@@ -606,6 +636,7 @@ apiRouter.get('/dashboard/detail', async (req, res, next) => {
       month: req.query.month ?? '',
       matType: req.query.matType ?? '',
       matGroup: req.query.matGroup ?? '',
+      wh: req.query.wh ?? '',
     }));
   } catch (err) {
     next(err);

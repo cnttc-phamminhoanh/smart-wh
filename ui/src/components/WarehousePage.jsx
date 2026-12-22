@@ -659,6 +659,19 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
     [cells, slots],
   );
 
+  /* Tổng giá trị hàng đang nằm trên kệ (USD): server cộng sẵn theo cột usd_amt,
+     máy khách cộng lại từ các dòng đang có để số khớp ngay sau khi lên kệ / bỏ hàng. */
+  const shelfValue = useMemo(() => {
+    const sum = Object.values(slots).reduce(
+      (total, list) => total + (Array.isArray(list)
+        ? list.reduce((sub, entry) => sub + (Number(entry?.usd_amt) || 0), 0)
+        : 0),
+      0,
+    );
+    if (sum > 0) return sum;
+    return Number(data?.stats?.value) || 0;
+  }, [slots, data]);
+
   const needle = query.trim().toLowerCase();
   const flat = squashText(needle);
   /** Gõ kèm tiền tố kho ("gif3-…") thì bỏ đi, còn lại so với mã ô rút gọn. */
@@ -1116,6 +1129,10 @@ function WarehousePage({ reloadKey = 0, active = true, dataMode = 'db', focus = 
           <span className="wh-stat"><b>{formatNumber(cells.length)}</b> {t('wh.statSlots')}</span>
           <span className="wh-stat is-used"><b>{formatNumber(usedCount)}</b> {t('wh.statUsed')}</span>
           <span className="wh-stat is-free"><b>{formatNumber(cells.length - usedCount)}</b> {t('wh.statFree')}</span>
+          {/* Tổng giá trị hàng đang nằm trên kệ: cộng cột usd_amt của mọi PO trên mọi ô. */}
+          <span className="wh-stat is-value" title={t('wh.statValueHint')}>
+            <b>{formatUsd(shelfValue)}</b> {t('wh.statValue')}
+          </span>
         </div>
         <span className="wh-legend">
           <span><i data-kind="free" />{t('wh.free')}</span>

@@ -13,6 +13,7 @@ import {
   RefreshCw,
   AlertTriangle,
   PackageMinus,
+  ScanLine,
   Search,
   X,
 } from 'lucide-react';
@@ -266,6 +267,11 @@ export default function PoTable({
   onShelfRemove,
   onClearSelection,
   onToggleShelfMode,
+  /* Mở hộp quét mã ô kệ (máy tính dùng nút trên header, điện thoại dùng nút trong bảng). */
+  onScan,
+  /* Ô vừa quét được: nhắc ngay trên bảng rằng các PO tick tiếp theo sẽ vào ô này. */
+  targetLoc = null,
+  onClearTarget,
 }) {
   const { t, lang } = useI18n();
   const openTimer = useRef(null);
@@ -424,9 +430,54 @@ export default function PoTable({
             {groupLabel}
           </span>
           {notice && <span className="shelf-notice">{notice}</span>}
+          {targetLoc && (
+            <span className="scan-chip" title={t('scan.targetTip')}>
+              <ScanLine size={12} />
+              <em>{t('scan.target')}</em>
+              <b>{targetLoc.loc}</b>
+              <button
+                type="button"
+                className="scan-chip-x"
+                onClick={onClearTarget}
+                aria-label={t('scan.clear')}
+                title={t('scan.clear')}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
         </h3>
 
         <div className="table-head-right">
+          {/* Điện thoại: header chật nên nút quét nằm ở đây (máy tính thì nút ở header). */}
+          {!readOnly && onScan && (
+            <button
+              type="button"
+              className="view-toggle qscan-open qscan-inline"
+              onClick={onScan}
+              title={t('scan.buttonTip')}
+            >
+              <ScanLine size={15} />
+              {t('scan.buttonFull')}
+            </button>
+          )}
+          {/* Điện thoại: nhắc lại ô đích ở đây vì dòng đầu của thanh lọc bị cắt bên phải. */}
+          {targetLoc && (
+            <span className="scan-chip scan-chip-m" title={t('scan.targetTip')}>
+              <ScanLine size={12} />
+              <em>{t('scan.target')}</em>
+              <b>{targetLoc.loc}</b>
+              <button
+                type="button"
+                className="scan-chip-x"
+                onClick={onClearTarget}
+                aria-label={t('scan.clear')}
+                title={t('scan.clear')}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
           <form className="tb-search" onSubmit={submitTerm} role="search">
             <Search size={13} className="tb-search-icon" aria-hidden="true" />
             <input

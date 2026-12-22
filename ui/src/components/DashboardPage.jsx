@@ -2324,32 +2324,44 @@ function DashboardPage({ onOpenWarehouse, active = true, dataMode = 'db' }) {
                 <span className="db-kpi-label">{kpi.label ? kpiLabel(kpi) : ''}</span>
                 <span className="db-kpi-icon"><Icon size={13} strokeWidth={2.1} /></span>
               </span>
-              {splitSlots ? (
-                /* Mỗi kho một dòng, gọn: "còn trống / tổng số ô".
-                   Kho gần kín (còn ≤5% ô) tô màu cảnh báo để nhìn là thấy ngay. */
-                <span className="db-kpi-split">
-                  {splitSlots.map((slot) => {
-                    const free = Math.max(0, slot.total - (slot.used || 0));
-                    const tight = slot.total > 0 && free / slot.total <= 0.05;
-                    return (
-                      <span
-                        key={slot.code}
-                        className="db-kpi-split-row"
-                        data-tight={tight ? 'true' : undefined}
-                        title={t('db.kpi.emptyRowTip', {
-                          free: formatNumber(free),
-                          total: formatNumber(slot.total),
-                          used: formatNumber(slot.used || 0),
-                        })}
-                      >
-                        <span className="db-kpi-split-code">{slot.code}</span>
-                        <b>{pending ? '…' : formatNumber(free)}</b>
-                        {!pending && <em>{' / '}{formatNumber(slot.total)}</em>}
-                      </span>
-                    );
-                  })}
-                </span>
-              ) : (
+              {splitSlots ? (() => {
+                const freeSum = splitSlots.reduce(
+                  (sum, slot) => sum + Math.max(0, slot.total - (slot.used || 0)),
+                  0,
+                );
+                const totalSum = splitSlots.reduce((sum, slot) => sum + slot.total, 0);
+                return (
+                  /* Gọn: một con số lớn = tổng ô còn trống / tổng số ô, bên dưới là 3 chip theo kho.
+                     Chip chỉ hiện số ô trống, tổng số ô để trong tooltip cho khỏi rối. */
+                  <>
+                    <strong className="db-kpi-value db-slot-sum" data-nodata={noData ? 'true' : undefined}>
+                      {pending ? '…' : formatNumber(freeSum)}
+                      {!pending && <i>{' / '}{formatNumber(totalSum)}</i>}
+                    </strong>
+                    <span className="db-slot-chips">
+                      {splitSlots.map((slot) => {
+                        const free = Math.max(0, slot.total - (slot.used || 0));
+                        const tight = slot.total > 0 && free / slot.total <= 0.05;
+                        return (
+                          <span
+                            key={slot.code}
+                            className="db-slot-chip"
+                            data-tight={tight ? 'true' : undefined}
+                            title={t('db.kpi.emptyRowTip', {
+                              free: formatNumber(free),
+                              total: formatNumber(slot.total),
+                              used: formatNumber(slot.used || 0),
+                            })}
+                          >
+                            <em>{slot.code}</em>
+                            <b>{pending ? '…' : formatNumber(free)}</b>
+                          </span>
+                        );
+                      })}
+                    </span>
+                  </>
+                );
+              })() : (
                 <strong className="db-kpi-value" data-nodata={noData ? 'true' : undefined}>
                   {kpi.label ? (noData ? '—' : (pending ? '…' : kpiText(shown))) : '—'}
                   {kpi.label && !noData && !pending && <i>{kpiUnit(shown)}</i>}

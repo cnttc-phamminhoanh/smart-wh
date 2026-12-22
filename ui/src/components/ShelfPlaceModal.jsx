@@ -175,10 +175,13 @@ function SlotSelect({ value, options, onChange, ariaLabel, variant = 'field' }) 
  * Người quản lý tự ước lượng số ô cần dùng, hệ thống gợi ý ô trống đúng khu nguyên liệu;
  * bấm vào ô khác trên sơ đồ để đổi nếu thấy gợi ý chưa hợp.
  */
-export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDone, onConfigureRacks }) {
+export default function ShelfPlaceModal({ items, defaultWh = 'F3', initialLoc = '', onClose, onDone, onConfigureRacks }) {
   const { t, lang } = useI18n();
   /** Kho đang xếp hàng lên: F3 hoặc F10 — đổi kho thì chọn lại ô từ đầu. */
   const [wh, setWh] = useState(() => {
+    /* Ô vừa quét tem là chắc chắn nhất: mở đúng kho của ô đó. */
+    const fromScan = warehouseOfLoc(initialLoc);
+    if (fromScan) return fromScan;
     const fromShelf = warehouseOfLoc(items.find((row) => row.shelf_loc)?.shelf_loc);
     return fromShelf || defaultWh || 'F3';
   });
@@ -344,7 +347,16 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
    * Chỉ hiện khu/kệ người dùng đã khai báo trong Cài đặt → Dãy kệ.
    * Chưa khai báo gì thì không vẽ sơ đồ, mà nhắc đi cấu hình trước.
    */
-  const allowedRacks = useMemo(() => new Set(myRacks), [myRacks]);
+  const allowedRacks = useMemo(() => {
+    const set = new Set(myRacks);
+    /* Ô vừa quét tem có thể nằm ở dãy người dùng không khai báo (mượn tạm hàng xóm):
+       vẫn mở dãy đó ra để chọn được đúng ô vừa quét. */
+    if (initialLoc) {
+      const hit = (map?.cells ?? []).find((cell) => String(cell.loc).toUpperCase() === String(initialLoc).toUpperCase());
+      if (hit) set.add(hit.rack);
+    }
+    return set;
+  }, [myRacks, initialLoc, map]);
   const needConfig = boot && allowedRacks.size === 0;
   const cells = useMemo(
     () => (map?.cells ?? []).filter((cell) => allowedRacks.has(cell.rack)),
@@ -494,6 +506,17 @@ export default function ShelfPlaceModal({ items, defaultWh = 'F3', onClose, onDo
   useEffect(() => {
     if (ready || !boot || !fresh || !cells.length) return;
     if (touched) return;
+    /* Người dùng đã quét tem một ô cụ thể: xếp vào đúng ô đó, không gợi ý ô khác.
+       Ô đã kín 100% thì mới quay lại cách gợi ý tự động. */
+    const asked = initialLoc ? cells.find((cell) => String(cell.loc).toUpperCase() === String(initialLoc).toUpperCase()) : null;
+    if (asked && !isFull(asked.loc)) {
+      setPicked([asked.loc]);
+      setNeed(1);
+      setOpenRacks(new Set([asked.rack]));
+      setTouched(true);
+      setReady(true);
+      return;
+    }
     const first = Math.max(1, Math.min(need, openCount || need));
     const list = suggest(first);
     setPicked(list);

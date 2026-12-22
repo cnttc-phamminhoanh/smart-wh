@@ -8,6 +8,7 @@ import {
   Languages,
   LayoutDashboard,
   LogOut,
+  QrCode,
   SlidersHorizontal,
   Table2,
   Users,
@@ -30,6 +31,7 @@ export default function AppHeader({
   onOpenList,
   onOpenIssues,
   onOpenDashboard,
+  onOpenQr,
   onOpenUsers,
   onOpenGroups,
   onChangePassword,
@@ -59,12 +61,14 @@ export default function AppHeader({
       ? t('db.badge')
       : section === 'issue'
         ? t('issue.badge')
-        : section === 'users'
+        : section === 'qr'
+          ? t('qr.badge')
+          : section === 'users'
         ? t('users.badge')
         : t('header.badge');
 
-  // Thanh chuyển trang: hiện ở mọi trang để khỏi phải mở menu tài khoản.
-  // Quản lý tài khoản không còn là tab riêng — nằm trong menu tài khoản (chỉ admin).
+  /* Thanh chuyển trang: hiện ở mọi trang để khỏi phải mở menu tài khoản.
+     Quản lý tài khoản và in nhãn QR là việc của quản trị nên nằm trong menu tài khoản. */
   const tabs = [
     { id: 'list', label: t('user.poList'), Icon: Table2, go: onOpenList },
     { id: 'warehouse', label: t('user.warehouse'), Icon: Warehouse, go: onOpenWarehouse },
@@ -236,6 +240,14 @@ export default function AppHeader({
                 <button type="button" role="menuitem" className="user-menu-item" onClick={choose(onOpenUsers)}>
                   <Users size={15} />
                   <span className="user-menu-label">{t('users.menu')}</span>
+                </button>
+              )}
+
+              {/* In nhãn QR dán lên ô kệ: chỉ quản trị dùng nên để trong menu tài khoản. */}
+              {user?.role === 'admin' && (
+                <button type="button" role="menuitem" className="user-menu-item" onClick={choose(onOpenQr)}>
+                  <QrCode size={15} />
+                  <span className="user-menu-label">{t('qr.menu')}</span>
                 </button>
               )}
 

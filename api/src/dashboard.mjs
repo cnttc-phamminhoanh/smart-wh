@@ -159,10 +159,33 @@ const totalsOf = (type, rows) => {
 };
 
 /**
+ * Tổng số lô + giá trị tồn của từng kho đang giữ hàng (101 / 122 / 154).
+ * Luôn tính trên toàn bộ lô để người xem thấy ngay kho 154 có bao nhiêu hàng,
+ * và ba số cộng lại đúng bằng tổng của bảng chi tiết.
+ */
+const whSummary = (rows) => {
+  const map = new Map();
+  (rows ?? []).forEach((row) => {
+    const code = String(row.wh ?? '').trim();
+    if (!code) return;
+    const item = map.get(code) ?? { wh: code, lots: 0, usd: 0, qty: 0 };
+    item.lots += 1;
+    item.usd += Number(row.usd) || 0;
+    item.qty += Number(row.qty) || 0;
+    map.set(code, item);
+  });
+  return [...map.values()]
+    .map((item) => ({ ...item, usd: Math.round(item.usd * 100) / 100 }))
+    .sort((a, b) => (a.wh < b.wh ? -1 : 1));
+};
+
+/**
  * Một trang của bảng chi tiết: lọc theo tháng (yyyy-mm) hoặc theo năm (yyyy) và từ khoá rồi cắt trang.
  * Tháng dùng để bấm vào cột "PO nhận theo tháng", năm dùng để bấm vào vòng tròn "Giá trị tồn kho".
  */
-export const getDetail = async (type, { q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '' } = {}) => {
+export const getDetail = async (type, {
+  q = '', page = 1, pageSize = 50, month = '', matType = '', matGroup = '', wh = '',
+} = {}) => {
   const data = load();
   let rows;
   let baseTotals;
@@ -223,6 +246,18 @@ export const getDetail = async (type, { q = '', page = 1, pageSize = 50, month =
   if (groups.length) {
     filtered = filtered.filter((row) => groups.some((code) => String(row.matNo ?? '').toUpperCase().startsWith(code)));
   }
+  /* Lọc theo kho đang giữ hàng (101 / 122 / 154) — bấm vào ô tổng của từng kho. */
+  const whs = String(wh)
+    .split(',')
+    .map((part) => part.trim())
+    .filter((part) => /^\d{2,4}$/.test(part));
+  if (whs.length) {
+    filtered = filtered.filter((row) => whs.includes(String(row.wh ?? '')));
+  }
+  /* Tổng theo từng kho: luôn tính trên TOÀN BỘ lô (không phụ thuộc ô tìm kiếm / bộ lọc)
+     để người xem thấy ngay kho 154 có hàng hay không, và ba số này cộng lại đúng bằng
+     con số trên thẻ "Tổng giá trị tồn kho". */
+  const whSum = type === 'stock' ? whSummary(rows) : null;
   const size = Math.min(Math.max(Number(pageSize) || 50, 10), 200);
   const total = filtered.length;
   const pages = Math.max(1, Math.ceil(total / size));
@@ -230,7 +265,7 @@ export const getDetail = async (type, { q = '', page = 1, pageSize = 50, month =
   const start = (current - 1) * size;
   /* Có lọc (tháng / năm / từ khoá / nhóm hàng) thì chân bảng tính theo đúng tập đang xem,
      không lọc gì thì dùng số tổng đã tính sẵn. */
-  const narrowed = Boolean(needle) || periods.length > 0 || types.length > 0 || groups.length > 0;
+  const narrowed = Boolean(needle) || periods.length > 0 || types.length > 0 || groups.length > 0 || whs.length > 0;
   return {
     type,
     source,
@@ -239,6 +274,8 @@ export const getDetail = async (type, { q = '', page = 1, pageSize = 50, month =
     page: current,
     pages,
     pageSize: size,
+    wh: whs.join(','),
+    whSum,
     totals: narrowed ? totalsOf(type, filtered) : baseTotals,
     rows: filtered.slice(start, start + size),
   };

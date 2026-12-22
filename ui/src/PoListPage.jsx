@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ScanLine } from 'lucide-react';
 
 import { api } from './api.js';
 import { shelfKeyOf } from './lib/shelf.js';
+import { parseLoc } from './lib/qr.js';
 import { WAREHOUSES, warehouseOfLoc } from './lib/warehouse.js';
 import { useI18n } from './lib/i18n.jsx';
 import useAutoRefresh from './lib/useAutoRefresh.js';
@@ -16,6 +19,8 @@ import ShelfPlaceModal from './components/ShelfPlaceModal.jsx';
 import WarehousePage from './components/WarehousePage.jsx';
 import DashboardPage from './components/DashboardPage.jsx';
 import UsersPage from './components/UsersPage.jsx';
+import QrCodePage from './components/QrCodePage.jsx';
+import ScanQrModal from './components/ScanQrModal.jsx';
 import IssuePage from './components/IssuePage.jsx';
 
 export default function PoListPage({ user, mode, onModeChange, onLogout }) {
@@ -62,6 +67,16 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
   const [dataModeBusy, setDataModeBusy] = useState(false);
   const [dataModeError, setDataModeError] = useState('');
   const [placeItems, setPlaceItems] = useState(null);
+  /* Quét mã ô kệ: `scanOpen` mở máy ảnh, `targetLoc` là ô đã quét — mọi lần "Lên kệ"
+     tiếp theo sẽ xếp vào đúng ô này thay vì để hệ thống tự gợi ý. */
+  const [scanOpen, setScanOpen] = useState(false);
+  const [targetLoc, setTargetLoc] = useState(null);
+  /* Nút quét mã nằm trên thanh tiêu đề (cạnh nút đổi ngôn ngữ) cho dễ thấy:
+     header có sẵn một ô trống để trang tự cắm nút của mình vào. */
+  const [actionSlot, setActionSlot] = useState(null);
+  useEffect(() => {
+    setActionSlot(document.getElementById('swh-header-slot'));
+  }, []);
   /* Sau khi xếp hàng xong: chuyển sang sơ đồ kho và mở đúng ô vừa xếp để đặt mức đầy. */
   const [focus, setFocus] = useState(null);
   const [view, setView] = useState('db');
@@ -115,6 +130,17 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
     const timer = setTimeout(() => setNotice(''), 3000);
     return () => clearTimeout(timer);
   }, [notice]);
+
+  /* Quét tem bằng camera điện thoại: đường dẫn in trên tem có `?o=<mã ô>`, mở app là
+     chọn sẵn ô đó để xếp hàng — khỏi phải bấm nút quét rồi quét lại lần nữa. */
+  useEffect(() => {
+    const loc = parseLoc(window.location.search);
+    if (!loc) return;
+    window.history.replaceState(null, '', window.location.pathname);
+    api.locInfo(loc)
+      .then((info) => setTargetLoc(info))
+      .catch(() => null);
+  }, []);
 
   // Số phiếu phát liệu chưa duyệt: hiện trên tab, làm mới mỗi phút.
   useEffect(() => {
@@ -267,6 +293,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
   const showList = useCallback(() => setView('list'), []);
   const showDashboard = useCallback(() => setView('db'), []);
   const showIssues = useCallback(() => setView('issue'), []);
+  const showQr = useCallback(() => setView('qr'), []);
   const warehouseChanged = useCallback(() => setReloadToken((value) => value + 1), []);
 
   const toggleShelfMode = useCallback(() => {
@@ -305,6 +332,13 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
       setView('wh');
     }
   };
+
+  /** Quét xong một ô: giữ ô đó làm ô đích cho các PO sắp xếp lên. */
+  const pickedLoc = useCallback((info) => {
+    setScanOpen(false);
+    setTargetLoc(info);
+    setView('list');
+  }, []);
 
   /** Đặt ngôn ngữ chính: lưu theo tài khoản để lần đăng nhập sau mở đúng ngôn ngữ. */
   const savePrimaryLang = useCallback(async (code) => {
@@ -387,6 +421,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
             wh: 'warehouse',
             db: 'dashboard',
             users: 'users',
+            qr: 'qr',
             issue: 'issue',
           }[view] ?? 'list'}
           groupCount={groups.length}
@@ -397,6 +432,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
           onOpenList={showList}
           onOpenIssues={showIssues}
           onOpenDashboard={showDashboard}
+          onOpenQr={showQr}
           onOpenUsers={() => setView('users')}
           onOpenGroups={() => setSettings('groups')}
           onOpenRacks={() => setSettings('racks')}
@@ -407,6 +443,24 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
           dataModeError={dataModeError}
           onLogout={onLogout}
         />
+
+        {/* Quét mã ô kệ: nút nằm trên header ngay trước nút đổi ngôn ngữ để vừa mở tab là thấy.
+            Chỉ trang Danh sách PO mới cắm nút này; tài khoản chỉ xem thì không có. */}
+        {actionSlot && view === 'list' && user?.role !== 'guest' && createPortal(
+          <div className="db-head-actions">
+            <button
+              type="button"
+              className="view-toggle qscan-open"
+              onClick={() => setScanOpen(true)}
+              title={t('scan.buttonTip')}
+            >
+              <ScanLine size={15} />
+              <span className="qscan-lbl-full">{t('scan.buttonFull')}</span>
+              <span className="qscan-lbl-short">{t('scan.button')}</span>
+            </button>
+          </div>,
+          actionSlot,
+        )}
 
         <div className="app-view" hidden={view !== 'list'}>
           <FilterBar
@@ -454,6 +508,9 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
             onShelfRemove={removeFromShelf}
             onClearSelection={clearSelection}
             onToggleShelfMode={toggleShelfMode}
+            onScan={() => setScanOpen(true)}
+            targetLoc={targetLoc}
+            onClearTarget={() => setTargetLoc(null)}
             readOnly={user?.role === 'guest'}
           />
         </div>
@@ -482,6 +539,12 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
           </div>
         )}
 
+        {user?.role === 'admin' && openedViews.has('qr') && (
+          <div className="app-view" hidden={view !== 'qr'}>
+            <QrCodePage active={view === 'qr'} />
+          </div>
+        )}
+
         {openedViews.has('issue') && (
           <div className="app-view" hidden={view !== 'issue'}>
             <IssuePage active={view === 'issue'} />
@@ -492,6 +555,7 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
       {placeItems && (
         <ShelfPlaceModal
           items={placeItems}
+          initialLoc={targetLoc?.loc ?? ''}
           onClose={() => setPlaceItems(null)}
           onDone={placed}
           /* Chưa khai báo dãy kệ: đóng hộp lên kệ, mở thẳng mục Cài đặt → Dãy kệ */
@@ -501,6 +565,8 @@ export default function PoListPage({ user, mode, onModeChange, onLogout }) {
           }}
         />
       )}
+
+      {scanOpen && <ScanQrModal onClose={() => setScanOpen(false)} onPick={pickedLoc} />}
 
       {detail && (
         <PoDetailDrawer

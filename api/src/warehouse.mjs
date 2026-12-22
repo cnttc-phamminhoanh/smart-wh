@@ -91,6 +91,136 @@ export const allLocCodes = (rawWh) => {
   return codes;
 };
 
+/**
+ * Danh sách ô kệ để IN NHÃN QR (trang "Mã QR ô kệ" của quản trị).
+ *
+ * Chỉ đọc file sơ đồ, không hỏi SQL Server, nên trả về gần như tức thì: 5.000 ô của ba kho
+ * gom theo từng dãy, mỗi ô kèm tầng + số ô để in được nhãn "KHO F3 · DÃY A1 · T2 · Ô 5".
+ * Mã trong QR là chính mã ô (thêm tiền tố `SWH:` để máy quét phân biệt với mã vạch khác).
+ */
+export const getQrSheet = (rawWh) => {
+  const wh = normalizeWarehouse(rawWh);
+  const layout = getLayout(wh);
+  const cells = Array.isArray(layout?.map?.cells) ? layout.map.cells : [];
+  const byRack = new Map();
+  cells.forEach((cell) => {
+    const code = String(cell?.rack ?? '').trim();
+    if (!code || !cell?.loc) return;
+    if (!byRack.has(code)) byRack.set(code, []);
+    byRack.get(code).push({
+      loc: String(cell.loc).toUpperCase(),
+      layer: Number(cell.layer) || 1,
+      slot: Number(cell.slot) || 0,
+    });
+  });
+  const order = (a, b) => (a.layer - b.layer) || (a.slot - b.slot);
+  const racks = [];
+  /* Đi theo thứ tự dãy khai trong sơ đồ (A1, A2, … ) để tem in ra xếp đúng thứ tự đi dán. */
+  (layout.zones ?? []).forEach((zone) => {
+    (zone.racks ?? []).forEach((rack) => {
+      const code = String(rack.code);
+      const list = byRack.get(code);
+      if (!list?.length) return;
+      byRack.delete(code);
+      racks.push({
+        code,
+        zone: String(zone.code ?? ''),
+        zoneName: zone.name ?? '',
+        layers: Number(rack.layers) || 1,
+        slots: Number(rack.slots) || list.length,
+        cells: list.sort(order),
+      });
+    });
+  });
+  /* Dãy có ô nhưng chưa khai trong zones (dữ liệu cũ) vẫn phải in được, không được bỏ sót. */
+  [...byRack.entries()].forEach(([code, list]) => {
+    racks.push({
+      code,
+      zone: '',
+      zoneName: '',
+      layers: list.reduce((max, cell) => Math.max(max, cell.layer), 1),
+      slots: list.length,
+      cells: list.sort(order),
+    });
+  });
+  return {
+    wh,
+    name: layout.name || `Kho ${wh}`,
+    total: cells.length,
+    racks,
+  };
+};
+
+/** Kho của một mã ô kệ, suy ra từ tiền tố in trên tem: `GIF3-` = F3, `GIF10-` = F10, `F7-` = F7. */
+export const warehouseOfCode = (raw) => {
+  const code = String(raw ?? '').trim().toUpperCase();
+  if (code.startsWith('GIF10-')) return 'F10';
+  if (code.startsWith('GIF3-')) return 'F3';
+  if (code.startsWith('F7-')) return 'F7';
+  return '';
+};
+
+/**
+ * Tra thông tin một ô kệ từ mã vừa quét được (nút "Quét mã" ở danh sách PO).
+ *
+ * Trả về đủ thứ để người dùng nhìn là biết mình vừa quét đúng ô nào trước khi xếp hàng:
+ * kho / khu / dãy / tầng / số ô, đang có bao nhiêu PO, tổng số lượng và mức đầy đã đánh dấu.
+ * Mã không có trong sơ đồ thì báo lỗi ngay, không để giao diện chọn một ô không tồn tại.
+ */
+export const getLocInfo = async (rawLoc) => {
+  const code = String(rawLoc ?? '').trim().toUpperCase();
+  if (!LOC_PATTERN.test(code)) {
+    const error = new Error('Chuỗi quét được không phải mã ô kệ');
+    error.code = 'BAD_CODE';
+    throw error;
+  }
+  const wh = warehouseOfCode(code);
+  const safe = assertLoc(wh, code);
+  const layout = getLayout(wh);
+  const cell = (layout?.map?.cells ?? []).find((item) => String(item.loc).toUpperCase() === safe) ?? {};
+  const zone = (layout?.zones ?? []).find(
+    (item) => (item.racks ?? []).some((rack) => String(rack.code) === String(cell.rack)),
+  );
+
+  let poCount = 0;
+  let qty = 0;
+  let fill = 0;
+  if (await tablesReady()) {
+    const rows = await query(
+      `SELECT COUNT(*) AS n, ISNULL(SUM(qty), 0) AS q
+         FROM swh.wh_placements WHERE warehouse = @w AND loc = @loc`,
+      { w: wh, loc: safe },
+    );
+    poCount = Number(rows?.[0]?.n) || 0;
+    qty = Number(rows?.[0]?.q) || 0;
+    const marks = await query(
+      'SELECT TOP 1 pct FROM swh.wh_slot_fill WHERE warehouse = @w AND loc = @loc',
+      { w: wh, loc: safe },
+    );
+    fill = Number(marks?.[0]?.pct) || 0;
+  } else {
+    const store = readStore(wh);
+    const list = Array.isArray(store.slots[safe]) ? store.slots[safe] : [];
+    poCount = list.length;
+    qty = list.reduce((sum, entry) => sum + (Number(entry?.qty) || 0), 0);
+    fill = Number(store.fill[safe]) || 0;
+  }
+
+  return {
+    loc: safe,
+    wh,
+    name: layout?.name || `Kho ${wh}`,
+    rack: String(cell.rack ?? ''),
+    layer: Number(cell.layer) || 1,
+    slot: Number(cell.slot) || 0,
+    zone: String(zone?.code ?? ''),
+    zoneName: zone?.name ?? '',
+    poCount,
+    qty: Math.round(qty * 1000) / 1000,
+    fill,
+  };
+};
+
 /* --------------------------- Lưu bằng SQL Server --------------------------- */
 
 /** Bảng đã được tạo chưa. Chưa có thì dùng file JSON; mỗi phút kiểm tra lại. */
@@ -525,9 +655,15 @@ export const getWarehouse = async (rawWh) => {
 
   let used = 0;
   let entries = 0;
+  /* Tổng giá trị hàng đang nằm trên kệ = cộng cột usd_amt của mọi dòng PO trên mọi ô.
+     Dòng chưa có giá trị (ERP chưa ghi) tính là 0, không làm hỏng tổng. */
+  let value = 0;
   Object.values(slots).forEach((list) => {
     used += 1;
     entries += list.length;
+    list.forEach((entry) => {
+      value += Number(entry?.usd_amt) || 0;
+    });
   });
 
   const totalSlots = Array.isArray(layout?.map?.cells) && layout.map.cells.length
@@ -550,6 +686,8 @@ export const getWarehouse = async (rawWh) => {
       used,
       free: totalSlots - used,
       entries,
+      /* Giá trị (USD) của toàn bộ hàng đang nằm trên kệ kho này. */
+      value: Math.round(value * 100) / 100,
     },
   };
 };
